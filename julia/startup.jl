@@ -1,5 +1,3 @@
-import REPL
-
 const REPL_PACKAGES = [
     :Revise, :JET, :Cthulhu,
     :CodeTracking, :PrettyPrinting,
@@ -15,8 +13,9 @@ const REPL_PACKAGES = [
 # tv binding that used to live here. It takes mode prefixes: `=` exact,
 # `!` exclude, `/` regex, `~` fuzzy, `` ` `` initialism, `shell>` to
 # limit to one REPL mode, joined with `;`, and `?` for help.
-# scripts/repl-history.sh still drives tv for the R and Python REPLs.
-atreplinit() do repl
+# scripts/repl-history.sh still drives tv from the tmux popup, for the
+# Julia, R and Python panes alike.
+atreplinit() do _
     @async begin
         failed = Symbol[]
         for pkg in REPL_PACKAGES

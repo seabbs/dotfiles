@@ -48,14 +48,8 @@ julia +release -e '
   Pkg.Apps.develop(url="https://github.com/penelopeysm/NvimToREPLColor.jl")
 '
 
-# Generate the faces file once. It is machine state derived from the nvim
-# config rather than something to track here, so it is left alone if it
-# already exists. Rerun with --force after changing colourscheme.
-if command -v nvim >/dev/null 2>&1 \
-  && [ ! -f "$HOME/.julia/config/faces.toml" ]; then
-  "$HOME/.julia/bin/nvim2juliarepl" \
-    || echo "nvim2juliarepl failed; run it by hand to colour the REPL"
-fi
+# Generating the faces file itself happens in julia/repl-colours.sh,
+# which runs after scripts/link.sh because it needs a configured nvim.
 
 # Add Julia env vars to zshrc (idempotent)
 grep -qF 'JULIA_NUM_THREADS' ~/.zshrc \

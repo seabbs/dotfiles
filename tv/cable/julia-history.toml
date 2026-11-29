@@ -12,8 +12,10 @@ requirements = []
 #
 # Multi-line entries are joined with a literal \n rather than "; ": a
 # joined entry whose first line is a comment would otherwise comment out
-# everything after it. startup.jl turns those back into real newlines
-# when inserting into the REPL.
+# everything after it. Nothing turns those back into real newlines, so a
+# multi-line entry picked from the tmux popup arrives with the escape
+# visible. That is ugly but readable, and it beats a silently truncated
+# or commented-out command.
 [source]
 command = """awk '
   function flush() {
