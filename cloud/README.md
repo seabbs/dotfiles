@@ -88,51 +88,24 @@ instructions, the mention has to start a line, and the checks live in
 to this repo that edits the prompt or either scan script as a change to
 what the bot is allowed to do.
 
-## State
+## The ledger
 
-A cloud session gets a fresh container every run, so a bot that keeps its
-ledger on disk forgets every review the moment the run ends. That is how a
-reviewer posts the same review twice.
+`review-bot.sh` keeps a ledger at `~/.local/share/review-bot/reviews.log`,
+a row per review with the cost and the turn count. On archie that file
+accumulates. In the cloud it lives as long as the run does, which is the
+point of the hour: one container reviews several pull requests and the
+ledger is how the driver reports on all of them at the end.
 
-`scripts/bot-state.sh` keeps the ledger in a private repository instead.
-`review-bot.sh` pulls it before it starts and pushes it at the end,
-including after a run that failed part way, so nothing has to remember to
-call it. It does this only when `BOT_STATE_REPO` is set, so a host
-without one keeps working exactly as it did. GitHub stays the first check for
-"have we reviewed this already" — see `last_bot_review` in
-`scripts/review-bot.sh` — and the ledger is the record that outlives the
-container and holds what GitHub does not: cost, turns, and how many
-re-reviews the agent has asked for.
+Nothing carries it to the next run, and nothing needs to. GitHub holds
+the record of which pull requests have been reviewed, and
+`last_bot_review` in `scripts/review-bot.sh` reads it there before every
+review, so a fresh container cannot repeat one.
 
-    BOT_STATE_REPO    owner/repo holding it, default seabbs/bot-state
-    BOT_STATE_OFF=1   turn it off, for a host that keeps its own disk
-
-`--add-readme` matters: a repository with no commits has no `main` for
-the clone to ask for, so every run would fail to read or write it.
-
-Two hosts pushing in the same minute is expected once archie's crontab
-carries `BOT_STATE_REPO` too. Until it does, the ledger is the cloud's
-alone and archie keeps its own; GitHub is the duplicate guard either way,
-so nothing is posted twice in the meantime.
-
-The ledger is append only and merges by taking both sets of rows in time
-order. The one-line stamps are not a list, so they take one value each:
-the later `last-poll`, and the earlier `since`, because `since` is the
-floor under which a pull request is too old to pick up and the later of
-two would silently raise it. `scripts/tests/test-bot-state.sh` holds
-those cases.
-
-The state repository is private and must exist before the first run:
-
-    gh repo create seabbs/bot-state --private --add-readme \
-      --description "Ledgers for the unattended agent bots"
-    gh api -X PUT repos/seabbs/bot-state/collaborators/seabbs-bot \
-      -f permission=push
-
-It holds review targets, costs and timestamps, which is not secret, but it
-is not worth publishing either. seabbs-bot needs push on it, and the
-fine-grained PAT used as `GH_TOKEN` needs it in scope, or the push at the
-end of every run fails and the next run starts with no memory.
+The one thing a fresh container does lose is the stamp that says how far
+back to look. Without it every run is a first run, which sets the stamp
+to now and matches nothing, so the automatic path would never fire.
+`REVIEW_BOT_SINCE` pins it from the environment instead, and
+`scripts/tests/test-review-bot-since.sh` holds that case.
 
 ## Secrets the reviewer needs
 
@@ -142,6 +115,12 @@ more, because it posts as a GitHub App rather than as seabbs-bot:
     REVIEW_BOT_KEY      path to the app private key inside the container
     REVIEW_BOT_APP_ID   the app id
     REVIEW_BOT_MAX_PRS  how many to review per run, 6 for an hourly poll
+    REVIEW_BOT_SINCE    the date before which pull requests are left alone
+    REVIEW_BOT_REQUIRE_SANDBOX=1
+
+`REVIEW_BOT_REQUIRE_SANDBOX` makes a missing bwrap fatal for that review
+rather than a logged fallback. Set it wherever the app key is in reach.
+A Mac has no bwrap and posts nothing, so it is left unset there.
 
 `REVIEW_BOT_KEY` is a path, not the key itself, so the environment writes
 the PEM to a file at `0600` and sets the variable to point at it. The
@@ -164,7 +143,7 @@ leave the cron as the sweep that catches whatever the webhook missed.
 The reviewer's cron does not replace archie's. Archie polls every five
 minutes, which is what makes a review arrive while you are still looking
 at the pull request; the cloud routine is the hourly sweep that keeps
-running when archie is off, asleep or logged out. Set `BOT_STATE_REPO` in
-archie's crontab as well and they share one ledger, so neither spends a
-review on what the other has just done. Turn archie's off only if
-an hour's wait is acceptable.
+running when archie is off, asleep or logged out. The two do not need to
+agree with each other: both ask GitHub whether a pull request has already
+been reviewed, so whichever gets there first settles it. Turn archie's
+off only if an hour's wait is acceptable.

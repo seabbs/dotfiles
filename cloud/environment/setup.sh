@@ -22,6 +22,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 SUDO=""
 [ "$(id -u)" -eq 0 ] || SUDO="sudo"
 
+# bubblewrap sandboxes each review; util-linux supplies flock.
 log "apt packages"
 export DEBIAN_FRONTEND=noninteractive
 $SUDO apt-get update -qq
@@ -30,13 +31,6 @@ $SUDO apt-get install -y -qq --no-install-recommends \
   libcurl4-openssl-dev libssl-dev libxml2-dev libgit2-dev \
   bubblewrap util-linux \
   pandoc >/dev/null
-
-# bubblewrap and flock are for the review bot. It runs each review in a
-# bwrap sandbox with a fake home, so a prompt injection in a diff cannot
-# reach the app key that is about to post the review, and takes a flock so
-# two runs cannot double-post. Without bwrap it logs that it is running
-# unsandboxed and carries on, which is not what we want in a container
-# that holds a signing key.
 
 # gh: the agent does everything through it, so a missing gh is a dead run.
 if ! have gh; then

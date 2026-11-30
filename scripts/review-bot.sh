@@ -637,15 +637,14 @@ PROMPT
 run_review() {
   local dir="$1" prompt="$2" out
   local -a wrap=()
-  # Cleared first: a run that fails before the model answers must not
-  # leave the previous review's cost to be read as this one's.
+  # Cleared first, so a run that fails before the model answers cannot
+  # have the previous review's cost read as its own.
   : > "$COST_FILE"
   if $SANDBOX; then
     if command -v bwrap >/dev/null; then
       prepare_sandbox
-      # mapfile -d is bash 4.4+. archie has it; a Mac with bwrap
-      # installed does not, and without this the array stays empty and
-      # the review runs unsandboxed with nothing in the log to say so.
+      # mapfile -d is bash 4.4+, so on bash 3.2 this fails and the
+      # review runs unsandboxed. Say so rather than doing it quietly.
       if ! mapfile -d '' -t wrap \
         < <(sandbox_prefix "$dir" "$STANDARDS_DIR") 2>/dev/null; then
         wrap=()
@@ -655,12 +654,17 @@ run_review() {
       log "  bwrap missing, running unsandboxed"
     fi
   fi
+  # A host holding the app key must not fall back to reading someone
+  # else's diff unsandboxed. Set there, left unset on a Mac, which has no
+  # bwrap and posts nothing.
+  if [ -n "${REVIEW_BOT_REQUIRE_SANDBOX:-}" ] && [ ${#wrap[@]} -eq 0 ]; then
+    log "  no sandbox and REVIEW_BOT_REQUIRE_SANDBOX set, not reviewing"
+    return 1
+  fi
   # --safe-mode: no CLAUDE.md, skills, plugins, hooks or MCP servers. The
   # prompt is self-contained and a reviewer wants none of that machinery.
-  # "${wrap[@]+...}" rather than "${wrap[@]}": with no bwrap the array is
-  # empty, and bash 3.2 under set -u calls that an unbound variable and
-  # kills the subshell before claude runs. archie is on bash 5 so this
-  # only ever showed up as a dry run on the Mac returning no review.
+  # "${wrap[@]+...}" rather than "${wrap[@]}": bash 3.2 under set -u
+  # treats an empty array as unbound and kills the subshell.
   out="$(cd "$dir" && timeout "$TIMEOUT" ${wrap[@]+"${wrap[@]}"} \
     claude -p "$prompt" \
     --model "$MODEL" \
@@ -672,13 +676,8 @@ run_review() {
     --disallowedTools "Write" "Edit" "WebFetch" "WebSearch" "Bash(gh:*)" \
     2>"$STATE_DIR/last-claude-stderr.log")" || return 1
   printf '%s' "$out" > "$STATE_DIR/last-claude-raw.json"
-  # Recorded per review so a run that suddenly costs ten times the usual
-  # is visible in the ledger rather than only on a bill.
-  #
-  # Through a file rather than a variable. run_review is called in a
-  # command substitution, so it runs in a subshell and an assignment here
-  # dies with it. That is why every row of the ledger read "cost $? over ?
-  # turns": the numbers were read correctly and then thrown away.
+  # Through a file, not a variable: run_review is called in a command
+  # substitution, so an assignment here dies with the subshell.
   jq -r '[(.total_cost_usd // ""), (.num_turns // "")] | @tsv' \
     <<< "$out" > "$COST_FILE" 2>/dev/null
   # Unwrap the CLI envelope, then pull the JSON object out of whatever
@@ -999,19 +998,6 @@ tidy_pr() {
   done < <(tidy_actions <<< "$state")
 }
 
-# The ledger before anything reads it. Only when a state repo is
-# configured: without one this is a host that keeps its own disk, which
-# is how archie has always run. With one, archie and the cloud routine
-# share a ledger and neither repeats what the other has done.
-STATE_SHARED=false
-if [ -n "${BOT_STATE_REPO:-}" ] && ! $LIST_ONLY && ! $DRY_RUN; then
-  if BOT_NAME="$BOT_NAME" "$(dirname "$0")/bot-state.sh" pull; then
-    STATE_SHARED=true
-  else
-    log "could not restore shared state, running on what is here"
-  fi
-fi
-
 log "review-bot starting"
 
 if [ -n "$TIDY_PR" ]; then
@@ -1019,7 +1005,12 @@ if [ -n "$TIDY_PR" ]; then
   exit 0
 fi
 
-if [ ! -f "$SINCE_FILE" ]; then
+# REVIEW_BOT_SINCE pins the stamp for a host with no disk of its own. A
+# cloud run starts on an empty state directory, so without it every run
+# is a first run, the stamp is set to now, and nothing matches.
+if [ -n "${REVIEW_BOT_SINCE:-}" ]; then
+  printf '%s\n' "$REVIEW_BOT_SINCE" > "$SINCE_FILE"
+elif [ ! -f "$SINCE_FILE" ]; then
   date -u +%Y-%m-%dT%H:%M:%SZ > "$SINCE_FILE"
   log "first run: only PRs opened after $(cat "$SINCE_FILE") are picked up"
 fi
@@ -1104,11 +1095,5 @@ fi
 prune_sandbox_home
 prune_repo_cache "$REPO_CACHE"
 find "$POSTED_DIR" -type f -mtime +90 -delete 2>/dev/null
-
-# Saved even when the run ended badly. A ledger missing the reviews that
-# were posted is worse than no ledger, because the next run posts them
-# again.
-$STATE_SHARED \
-  && BOT_NAME="$BOT_NAME" "$(dirname "$0")/bot-state.sh" push
 
 log "review-bot done, $reviewed reviewed"
