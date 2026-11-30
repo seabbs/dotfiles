@@ -26,8 +26,8 @@ they are useful from a terminal too:
 Both are read-only and print JSON, so running either shows what the next
 run would pick up without it picking anything up.
 
-The routine's own prompt is one line: read `prompts/bot-worker.md` and
-follow it. So a change here reaches the next run with no routine edit.
+Each routine's own prompt is one line: read its prompt file and follow
+it. So a change here reaches the next run with no routine edit.
 
 Nothing here needs the `claude/` submodule. A cloud session clones this
 repo and may not init submodules, so the agent depends only on `cloud/`
@@ -45,19 +45,28 @@ Check before creating anything:
 
     jq -r '.oauthAccount.emailAddress' ~/.claude.json
 
-## Creating or updating the routine
+## Creating or updating a routine
 
 From a Claude Code session on archie, ask it to create the routine from
-`cloud/routines/bot-worker.json`, filling in two placeholders:
+the template in `cloud/routines/`, filling in two placeholders:
 
 - `ENVIRONMENT_ID` — the environment to run in, from the routine API's
   environment list
 - `FRESH_UUID` — a new lowercase v4 UUID
 
 Then run it once by hand and read the run log. The first run is what tells
-you whether the repo clone, the token and the toolchain are all there. The
-`allowed_tools` list includes `Task` for subagents; if the first run cannot
-dispatch one, that name is what to check.
+you whether the repo clone, the token and the toolchain are all there.
+
+For the worker, the `allowed_tools` list includes `Task` for subagents; if
+the first run cannot dispatch one, that name is what to check. The
+reviewer's list deliberately leaves out `Task`, `Write` and `Edit`: it
+drives a script and has no business doing the work itself.
+
+The reviewer has one more first-run failure worth knowing. It reports and
+stops if `review-bot-token.sh --check` cannot name the app, which is what
+a missing or wrongly pathed `REVIEW_BOT_KEY` looks like. That check is
+first on purpose. Without it the run finds work, reviews it, and then
+fails to post, having spent the money.
 
 ## Secrets
 
