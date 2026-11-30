@@ -32,6 +32,12 @@ ASK_AT="${RB_TEST_ASK_AT:-2026-09-28T10:18:15Z}"
 # Without RB_TEST_ORIGIN this fails, which is what the tests that stop at
 # the size decision already expect.
 if [ "$1" = "repo" ] && [ "$2" = "clone" ]; then
+  # A local path as the repo name is taken literally, which is how the
+  # state repo is reached. Anything else is the PR checkout and comes
+  # from RB_TEST_ORIGIN.
+  if [ -d "$3" ]; then
+    exec git clone --quiet "$3" "$4"
+  fi
   [ -n "${RB_TEST_ORIGIN:-}" ] || exit 1
   exec git clone --quiet "$RB_TEST_ORIGIN" "$4"
 fi

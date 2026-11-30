@@ -643,8 +643,14 @@ run_review() {
   if $SANDBOX; then
     if command -v bwrap >/dev/null; then
       prepare_sandbox
-      mapfile -d '' -t wrap \
-        < <(sandbox_prefix "$dir" "$STANDARDS_DIR")
+      # mapfile -d is bash 4.4+. archie has it; a Mac with bwrap
+      # installed does not, and without this the array stays empty and
+      # the review runs unsandboxed with nothing in the log to say so.
+      if ! mapfile -d '' -t wrap \
+        < <(sandbox_prefix "$dir" "$STANDARDS_DIR") 2>/dev/null; then
+        wrap=()
+        log "  could not build the bwrap command, running unsandboxed"
+      fi
     else
       log "  bwrap missing, running unsandboxed"
     fi
@@ -993,6 +999,19 @@ tidy_pr() {
   done < <(tidy_actions <<< "$state")
 }
 
+# The ledger before anything reads it. Only when a state repo is
+# configured: without one this is a host that keeps its own disk, which
+# is how archie has always run. With one, archie and the cloud routine
+# share a ledger and neither repeats what the other has done.
+STATE_SHARED=false
+if [ -n "${BOT_STATE_REPO:-}" ] && ! $LIST_ONLY && ! $DRY_RUN; then
+  if BOT_NAME="$BOT_NAME" "$(dirname "$0")/bot-state.sh" pull; then
+    STATE_SHARED=true
+  else
+    log "could not restore shared state, running on what is here"
+  fi
+fi
+
 log "review-bot starting"
 
 if [ -n "$TIDY_PR" ]; then
@@ -1085,5 +1104,11 @@ fi
 prune_sandbox_home
 prune_repo_cache "$REPO_CACHE"
 find "$POSTED_DIR" -type f -mtime +90 -delete 2>/dev/null
+
+# Saved even when the run ended badly. A ledger missing the reviews that
+# were posted is worse than no ledger, because the next run posts them
+# again.
+$STATE_SHARED \
+  && BOT_NAME="$BOT_NAME" "$(dirname "$0")/bot-state.sh" push
 
 log "review-bot done, $reviewed reviewed"

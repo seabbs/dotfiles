@@ -49,7 +49,7 @@ SUBDIR="$BOT_NAME"
 TRACKED="since last-poll reviews.log"
 TRACKED_DIRS="posted"
 
-usage() { sed -n '2,32p' "$0"; }
+usage() { sed -n '2,34p' "$0"; }
 
 if [ "${BOT_STATE_OFF:-0}" = "1" ]; then
   log "bot-state: BOT_STATE_OFF set, nothing to do"
@@ -66,6 +66,17 @@ sgit() {
 }
 
 clone_or_fetch() {
+  # A mirror left over from a different BOT_STATE_REPO would be fetched
+  # from and pushed to without a word, so the run would read and write
+  # the wrong ledger. Drop it and clone again instead.
+  if [ -d "$REPO_DIR/.git" ] \
+    && [ "$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null)" \
+         != "$STATE_REPO" ] \
+    && [ "$(git -C "$REPO_DIR" remote get-url origin 2>/dev/null)" \
+         != "https://github.com/$STATE_REPO.git" ]; then
+    log "bot-state: mirror points elsewhere, cloning $STATE_REPO again"
+    rm -rf "$REPO_DIR"
+  fi
   if [ -d "$REPO_DIR/.git" ]; then
     sgit fetch --quiet origin "$STATE_BRANCH" || return 1
     sgit checkout --quiet -B "$STATE_BRANCH" "origin/$STATE_BRANCH" || return 1
@@ -82,16 +93,13 @@ cmd_pull() {
     log "bot-state: could not read $STATE_REPO, starting from local state"
     return 0
   fi
-  local src="$REPO_DIR/$SUBDIR" f
+  local src="$REPO_DIR/$SUBDIR"
   [ -d "$src" ] || { log "bot-state: no state for $BOT_NAME yet"; return 0; }
-  for f in $TRACKED; do
-    [ -f "$src/$f" ] && cp "$src/$f" "$STATE_DIR/$f"
-  done
-  for f in $TRACKED_DIRS; do
-    [ -d "$src/$f" ] || continue
-    mkdir -p "$STATE_DIR/$f"
-    cp -R "$src/$f/." "$STATE_DIR/$f/" 2>/dev/null
-  done
+  # Merged into what is here, not copied over it. A fresh container has
+  # nothing to lose either way, but a host with its own disk does: a run
+  # whose push failed still holds rows that the repo has never seen, and
+  # a plain copy would drop them at the next pull.
+  merge_into "$STATE_DIR" "$src"
   log "bot-state: restored $BOT_NAME state from $STATE_REPO"
 }
 
@@ -102,7 +110,8 @@ cmd_push() {
   fi
   local dest="$REPO_DIR/$SUBDIR"
   stage_files "$dest" || return 1
-  commit_staged || return 0
+  commit_staged
+  case $? in 1) return 0 ;; 2) return 1 ;; esac
 
   # Another host may have pushed while this run was reviewing. Resolve by
   # rebuilding the commit on top of whatever is now on the branch rather
@@ -123,7 +132,8 @@ cmd_push() {
     # merge_into has already written the files into $dest, so staging
     # them again from $keep would put the unmerged copy straight back.
     merge_into "$dest" "$keep"
-    commit_staged || return 0
+    commit_staged
+    case $? in 1) return 0 ;; 2) return 1 ;; esac
   done
   log "bot-state: could not push $BOT_NAME state after 3 tries"
   return 1
@@ -144,14 +154,22 @@ stage_files() {
   return 0
 }
 
-# Returns 1 when there was nothing to commit, so the caller can stop.
+# 0 committed, 1 nothing to commit, 2 the commit itself failed. Three
+# outcomes rather than two: the callers stop on 1 and report success, so
+# folding a failed commit into it would have a run that saved nothing
+# announce that it had.
 commit_staged() {
   sgit add -A "$SUBDIR" >/dev/null 2>&1
   if sgit diff --cached --quiet; then
     log "bot-state: nothing changed this run"
     return 1
   fi
-  sgit commit --quiet -m "$BOT_NAME: state at $(now_iso)" >/dev/null 2>&1
+  if ! sgit commit --quiet -m "$BOT_NAME: state at $(now_iso)" \
+    >/dev/null 2>&1; then
+    log "bot-state: could not commit $BOT_NAME state"
+    return 2
+  fi
+  return 0
 }
 
 # Fold our files (in $2) into whatever the branch now holds (in $1). The
@@ -177,13 +195,27 @@ merge_into() {
         # Both sets of rows, in time order, each row once. The first
         # field is the timestamp, so a plain sort is a time sort.
         sort -u "$theirs/$f" "$ours/$f" > "$theirs/$f.merged" ;;
+      since)
+        # The earlier one. since is the line under which PRs are too old
+        # to pick up automatically, so taking the later of two would
+        # silently raise the floor and skip everything opened between
+        # them.
+        sort "$theirs/$f" "$ours/$f" | head -1 > "$theirs/$f.merged" ;;
       *)
-        # One line, not a list. Two timestamps where the reader expects
-        # one would have review-bot read the pair as a date and skip
-        # every PR.
+        # The later one. One line, not a list: two timestamps where the
+        # reader expects one would have review-bot read the pair as a
+        # date and skip every PR.
         sort "$theirs/$f" "$ours/$f" | tail -1 > "$theirs/$f.merged" ;;
     esac
-    mv "$theirs/$f.merged" "$theirs/$f"
+    # Only replace the file if the merge produced something. A sort that
+    # fails leaves an empty .merged, and moving that over the ledger
+    # would lose every row rather than the run that could not be added.
+    if [ -s "$theirs/$f.merged" ]; then
+      mv "$theirs/$f.merged" "$theirs/$f"
+    else
+      log "bot-state: merge of $f produced nothing, keeping what was there"
+      rm -f "$theirs/$f.merged"
+    fi
   done
   for f in $TRACKED_DIRS; do
     [ -d "$ours/$f" ] || continue

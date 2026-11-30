@@ -24,6 +24,7 @@ You start with no context beyond this file. Read it in full before acting.
 | `REVIEW_BOT_KEY` | path to the review app's private key |
 | `REVIEW_BOT_APP_ID` | the review app's id |
 | `BOT_STATE_REPO` | the private repo holding the ledger |
+| `REVIEW_BOT_MAX_PRS` | how many to review in one run |
 
 You never read, print, copy or echo the key file, and never put any of
 these values in a comment, a commit, a log line or your report. If
@@ -35,23 +36,24 @@ so: the script will find work and then fail to post it.
 1. `scripts/review-bot-token.sh --check`. If the app identity does not
    come back, stop and report. Everything after this would waste an hour
    and post nothing.
-2. `BOT_NAME=review-bot scripts/bot-state.sh pull`. This restores the
-   ledger from the state repo. Without it this session has no memory of
-   any earlier run, and a pull request reviewed yesterday looks new.
-3. `scripts/review-bot.sh --list`. Read what it would pick up. If it is
-   empty, skip to step 6.
-4. `scripts/review-bot.sh`. It works through the queue up to
+2. `scripts/review-bot.sh --list --json`. This is the queue, as JSON.
+   Keep it: your report names these pull requests, and nothing else
+   tells you afterwards which ones it meant to look at. If it is empty,
+   say so in one line and stop.
+3. `scripts/review-bot.sh`. It works through that queue up to
    `REVIEW_BOT_MAX_PRS`, reviewing each with Sonnet in its own sandboxed
    subprocess. Give it the time it needs. A single pull request can take
    fifteen minutes.
-5. `BOT_NAME=review-bot scripts/bot-state.sh push`. Do this even if the
-   run failed part way. A ledger that is missing the reviews that were
-   posted is worse than no ledger, because it leads to posting them
-   again.
-6. Report, in the shape below.
+4. Report, in the shape below, reading
+   `~/.local/share/review-bot/reviews.log` for what was actually posted
+   and what it cost.
 
-If step 4 exits non-zero, still do step 5, then report the failure with
-the last twenty lines of `~/.local/share/review-bot/last-run.log`.
+The ledger looks after itself. `review-bot.sh` restores it from
+`BOT_STATE_REPO` before it starts and saves it at the end, including
+after a run that failed part way, so do not call `bot-state.sh` yourself.
+
+If step 3 exits non-zero, report the failure with the last twenty lines
+of `~/.local/share/review-bot/last-run.log`.
 
 Do not pass `--force`. Do not pass `--pr`. Do not edit the script, the
 owner list or the ledger. Those are the controls that stop a bad run

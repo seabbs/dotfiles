@@ -95,7 +95,10 @@ ledger on disk forgets every review the moment the run ends. That is how a
 reviewer posts the same review twice.
 
 `scripts/bot-state.sh` keeps the ledger in a private repository instead.
-`pull` before the run, `push` after it. GitHub stays the first check for
+`review-bot.sh` pulls it before it starts and pushes it at the end,
+including after a run that failed part way, so nothing has to remember to
+call it. It does this only when `BOT_STATE_REPO` is set, so a host
+without one keeps working exactly as it did. GitHub stays the first check for
 "have we reviewed this already" — see `last_bot_review` in
 `scripts/review-bot.sh` — and the ledger is the record that outlives the
 container and holds what GitHub does not: cost, turns, and how many
@@ -104,14 +107,24 @@ re-reviews the agent has asked for.
     BOT_STATE_REPO    owner/repo holding it, default seabbs/bot-state
     BOT_STATE_OFF=1   turn it off, for a host that keeps its own disk
 
-Two hosts pushing in the same minute is expected, since archie's cron and
-the cloud routine both write. The ledger is append only and merges by
-taking both sets of rows in time order; the one-line stamps take the later
-value. `scripts/tests/test-bot-state.sh` holds that case.
+`--add-readme` matters: a repository with no commits has no `main` for
+the clone to ask for, so every run would fail to read or write it.
+
+Two hosts pushing in the same minute is expected once archie's crontab
+carries `BOT_STATE_REPO` too. Until it does, the ledger is the cloud's
+alone and archie keeps its own; GitHub is the duplicate guard either way,
+so nothing is posted twice in the meantime.
+
+The ledger is append only and merges by taking both sets of rows in time
+order. The one-line stamps are not a list, so they take one value each:
+the later `last-poll`, and the earlier `since`, because `since` is the
+floor under which a pull request is too old to pick up and the later of
+two would silently raise it. `scripts/tests/test-bot-state.sh` holds
+those cases.
 
 The state repository is private and must exist before the first run:
 
-    gh repo create seabbs/bot-state --private \
+    gh repo create seabbs/bot-state --private --add-readme \
       --description "Ledgers for the unattended agent bots"
     gh api -X PUT repos/seabbs/bot-state/collaborators/seabbs-bot \
       -f permission=push
@@ -151,6 +164,7 @@ leave the cron as the sweep that catches whatever the webhook missed.
 The reviewer's cron does not replace archie's. Archie polls every five
 minutes, which is what makes a review arrive while you are still looking
 at the pull request; the cloud routine is the hourly sweep that keeps
-running when archie is off, asleep or logged out. They share one ledger,
-so neither reviews what the other already did. Turn archie's off only if
+running when archie is off, asleep or logged out. Set `BOT_STATE_REPO` in
+archie's crontab as well and they share one ledger, so neither spends a
+review on what the other has just done. Turn archie's off only if
 an hour's wait is acceptable.

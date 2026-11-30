@@ -12,6 +12,9 @@
 #      and in the log line.
 #   2. a model answer carrying no cost leaves the column empty rather than
 #      repeating the previous review's figure.
+#   3. with BOT_STATE_REPO set, the row reaches the state repo without
+#      anything having to remember to call bot-state.sh. The cloud
+#      routine's memory depends on that happening by itself.
 #
 # Usage: test-review-bot-cost.sh [path-to-scripts-dir]
 set -uo pipefail
@@ -26,8 +29,8 @@ D="$WORK/dotfiles"
 mkdir -p "$D/scripts"
 cp "$SRC_SCRIPTS/review-bot.sh" "$SRC_SCRIPTS/bot-common.sh" \
    "$SRC_SCRIPTS/review-bot-format.jq" "$SRC_SCRIPTS/review-bot-rounds.sh" \
-   "$D/scripts/"
-chmod +x "$D/scripts/review-bot.sh"
+   "$SRC_SCRIPTS/bot-state.sh" "$D/scripts/"
+chmod +x "$D/scripts/review-bot.sh" "$D/scripts/bot-state.sh"
 printf '#!/bin/bash\necho "test-token-$1"\n' > "$D/scripts/review-bot-token.sh"
 chmod +x "$D/scripts/review-bot-token.sh"
 
@@ -58,6 +61,7 @@ run() {
   HOME="$h" RB_TEST_CALLS="$h/calls.log" RB_TEST_COMMENTS="$h/comments.log" \
     RB_TEST_SHA="$SHA" RB_TEST_FILES_LINES=10 RB_TEST_ORIGIN="$ORIGIN" \
     REVIEW_BOT_KEY=dummy REVIEW_BOT_SANDBOX=0 \
+    BOT_STATE_REPO="${BOT_STATE_REPO:-}" \
     "$D/scripts/review-bot.sh" --pr epinowcast/epinowcast#834 \
     > "$h/run.out" 2>&1
   LEDGER="$h/.local/share/review-bot/reviews.log"
@@ -86,6 +90,26 @@ if [ -f "$LEDGER" ] \
   pass "a model answer with no cost leaves the column empty"
 else
   bad "an unpriced review reported a cost: $(cat "$LEDGER" 2>/dev/null)"
+fi
+
+# The state repo, reached without the caller asking for it.
+STATE_ORIGIN="$WORK/state.git"
+git init -q --bare -b main "$STATE_ORIGIN"
+sseed="$WORK/state-seed"
+git init -q -b main "$sseed"
+echo seed > "$sseed/README.md"
+git -C "$sseed" -c user.name=t -c user.email=t@t add -A
+git -C "$sseed" -c user.name=t -c user.email=t@t commit -qm init
+git -C "$sseed" push -q "$STATE_ORIGIN" main
+
+BOT_STATE_REPO="$STATE_ORIGIN" run shared \
+  "{\"result\":\"$REVIEW\",\"total_cost_usd\":0.55,\"num_turns\":2}"
+pushed="$WORK/pushed"
+git clone -q "$STATE_ORIGIN" "$pushed"
+if grep -q '0.55' "$pushed/review-bot/reviews.log" 2>/dev/null; then
+  pass "the row reaches the state repo with no extra call"
+else
+  bad "the state repo has no ledger: $(ls -R "$pushed" 2>/dev/null)"
 fi
 
 [ "$fail" -eq 0 ] && echo "all review-bot cost tests passed"

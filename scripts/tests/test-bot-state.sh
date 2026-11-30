@@ -200,5 +200,29 @@ else
   pass "a push to an unreachable repo fails loudly"
 fi
 
+# A host that kept rows a failed push never delivered. The next pull must
+# add to them rather than replace them.
+host zeta
+mkdir -p "$STATE"
+printf '2026-11-30T12:00:00Z\tseabbs/d#4\tbeef111\tfirst pass\t1\t0.09\n' \
+  > "$STATE/reviews.log"
+printf '2026-11-20T00:00:00Z\n' > "$STATE/since"
+"$S" pull >/dev/null 2>&1
+if grep -q 'seabbs/d#4' "$STATE/reviews.log" \
+  && grep -q 'seabbs/a#1' "$STATE/reviews.log"; then
+  pass "a pull adds to local rows rather than replacing them"
+else
+  bad "the pull dropped rows: $(cat "$STATE/reviews.log")"
+fi
+
+# since is the line under which a PR is too old to pick up. The repo holds
+# 2026-11-01 and this host holds 2026-11-20, so the merge must keep the
+# earlier one; the later would silently raise the floor.
+if [ "$(cat "$STATE/since")" = "2026-11-01T00:00:00Z" ]; then
+  pass "since takes the earlier of the two, not the later"
+else
+  bad "since became $(cat "$STATE/since")"
+fi
+
 [ "$fail" -eq 0 ] && echo "all bot-state tests passed"
 exit "$fail"
