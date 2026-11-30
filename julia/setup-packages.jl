@@ -34,10 +34,17 @@ all_packages = [String.(REPL_PACKAGES); dev_only]
 # loaded by startup.jl, so list it here as well: dropping it from
 # REPL_PACKAGES stops it being installed on a fresh machine but would
 # otherwise leave it behind in an existing default environment.
+#
+# Term is here for the same reason. Its install_term_stacktrace() was
+# worth it against older error printing, but 1.13 renders a shorter
+# trace with a hint on the error itself, while Term's boxes wrap the
+# same frames over many lines and pull in C frames and Julia's own
+# build paths.
 unwanted = [
     "AirspeedVelocity", "DebugAdapter", "Documenter",
-    "DocumenterTools", "JuliaSyntax", "JuliaFormatter",
-    "LanguageServer", "OhMyREPL", "Pluto", "UnicodePlots",
+    "DocumenterTools", "JuliaCon", "JuliaSyntax",
+    "JuliaFormatter", "LanguageServer", "OhMyREPL", "Pluto",
+    "Term", "UnicodePlots",
 ]
 
 installed = keys(Pkg.project().dependencies)

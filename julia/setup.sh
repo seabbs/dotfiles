@@ -33,6 +33,24 @@ julia -e '
 # it up for format-on-save (nvim/lua/plugins/formatters.lua). See #76.
 julia -e 'using Pkg; Pkg.Apps.add("Runic")'
 
+# Take the REPL's syntax colours from the Neovim colourscheme. 1.13
+# highlights the REPL and reads its colours from a StyledStrings
+# faces.toml; nvim2juliarepl starts Neovim headlessly, asks it what each
+# highlight group actually resolves to, and writes that file. Not in the
+# registry, so it is dev'd first, the same way JuliaC is above.
+#
+# Pinned to the release channel: the faces file only does anything on
+# 1.13, and the default channel here may still be 1.12. Apps.develop
+# rather than the develop-then-Apps.add dance JuliaC needs above, which
+# fails for this one.
+julia +release -e '
+  using Pkg
+  Pkg.Apps.develop(url="https://github.com/penelopeysm/NvimToREPLColor.jl")
+'
+
+# Generating the faces file itself happens in julia/repl-colours.sh,
+# which runs after scripts/link.sh because it needs a configured nvim.
+
 # Add Julia env vars to zshrc (idempotent)
 grep -qF 'JULIA_NUM_THREADS' ~/.zshrc \
   || echo 'export JULIA_NUM_THREADS=auto' >> ~/.zshrc
