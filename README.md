@@ -40,6 +40,7 @@ deliberately leaves an existing install alone.
 | `brew/` | Homebrew installation |
 | `claude/` | Claude Code config (submodule: [seabbs/claude](https://github.com/seabbs/claude)) |
 | `cli/` | CLI tools (gh, docker, claude-code, etc.) |
+| `docs/` | Longer notes: [Neovim and Claude Code](docs/nvim-claude.md) |
 | `gh/` | GitHub CLI and gh-dash configuration |
 | `git/` | Git config (delta, gitignore) |
 | `ghostty/` | Ghostty terminal configuration |
