@@ -4,9 +4,18 @@ What the unattended cloud agents run from. Everything here is tracked so
 their behaviour changes by editing this repo, not by editing a routine
 through a web form where nobody can see what changed.
 
-    environment/setup.sh     the image: Julia, R, gh, the General registry
-    prompts/bot-worker.md    what the worker agent is told to do
-    routines/bot-worker.json the routine body, as a template
+    environment/setup.sh       the image: Julia, R, gh, the registry
+    prompts/bot-worker.md      what the worker agent is told to do
+    routines/bot-worker.json   the worker routine, as a template
+    prompts/bot-reviewer.md    what the reviewer driver is told to do
+    routines/bot-reviewer.json the reviewer routine, as a template
+
+Two agents, with opposite shapes. The worker reads instructions and does
+the work itself. The reviewer does no reviewing: it runs
+`scripts/review-bot.sh`, which reads each pull request in a bwrap sandbox
+that holds no credential, and posts as the review app afterwards. That
+split is the whole point. A reviewer reads diffs written by anyone, and
+the session that reads them should not be the session holding the key.
 
 The worker's two discovery scripts live in `scripts/`, not here, because
 they are useful from a terminal too:
@@ -70,10 +79,61 @@ instructions, the mention has to start a line, and the checks live in
 to this repo that edits the prompt or either scan script as a change to
 what the bot is allowed to do.
 
+## State
+
+A cloud session gets a fresh container every run, so a bot that keeps its
+ledger on disk forgets every review the moment the run ends. That is how a
+reviewer posts the same review twice.
+
+`scripts/bot-state.sh` keeps the ledger in a private repository instead.
+`pull` before the run, `push` after it. GitHub stays the first check for
+"have we reviewed this already" — see `last_bot_review` in
+`scripts/review-bot.sh` — and the ledger is the record that outlives the
+container and holds what GitHub does not: cost, turns, and how many
+re-reviews the agent has asked for.
+
+    BOT_STATE_REPO    owner/repo holding it, default seabbs/bot-state
+    BOT_STATE_OFF=1   turn it off, for a host that keeps its own disk
+
+Two hosts pushing in the same minute is expected, since archie's cron and
+the cloud routine both write. The ledger is append only and merges by
+taking both sets of rows in time order; the one-line stamps take the later
+value. `scripts/tests/test-bot-state.sh` holds that case.
+
+The state repository is private and must exist before the first run. It
+holds review targets, costs and timestamps, which is not secret, but it is
+not worth publishing either.
+
+## Secrets the reviewer needs
+
+The worker needs `GH_TOKEN` and nothing else. The reviewer needs three
+more, because it posts as a GitHub App rather than as seabbs-bot:
+
+    REVIEW_BOT_KEY      path to the app private key inside the container
+    REVIEW_BOT_APP_ID   the app id
+    REVIEW_BOT_MAX_PRS  how many to review per run, 6 for an hourly poll
+
+`REVIEW_BOT_KEY` is a path, not the key itself, so the environment writes
+the PEM to a file at `0600` and sets the variable to point at it. The
+agent never reads it: `scripts/review-bot-token.sh` mints a one-hour
+installation token from it, and only the posting step ever sees that.
+
+`scripts/review-bot-token.sh` documents how the app was made and what
+permissions it holds.
+
 ## Schedule
 
-Four runs a day, at 00:00, 06:00, 12:00 and 18:00 UTC. The routine API's
-minimum interval is one hour, so a faster poll is not schedulable. For work
-that should be picked up sooner, attach a GitHub webhook trigger to the
-same routine so an event fires it directly, and leave the cron as the
-sweep that catches whatever the webhook missed.
+The worker runs four times a day, at 00:00, 06:00, 12:00 and 18:00 UTC.
+The reviewer runs hourly at half past, so the two never start together.
+
+The routine API's minimum interval is one hour, so a faster poll is not
+schedulable. For work that should be picked up sooner, attach a GitHub
+webhook trigger to the same routine so an event fires it directly, and
+leave the cron as the sweep that catches whatever the webhook missed.
+
+The reviewer's cron does not replace archie's. Archie polls every five
+minutes, which is what makes a review arrive while you are still looking
+at the pull request; the cloud routine is the hourly sweep that keeps
+running when archie is off, asleep or logged out. They share one ledger,
+so neither reviews what the other already did. Turn archie's off only if
+an hour's wait is acceptable.
