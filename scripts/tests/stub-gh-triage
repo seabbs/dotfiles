@@ -28,6 +28,16 @@ mk() { # repo number title is_pr author
       pull_request:(if $pr == 1 then {url:"x"} else null end)}'
 }
 
+# The action calls: triage.sh only needs them to succeed or fail, and the
+# test reads the log above to see what it asked for.
+if [ "$1" = "issue" ] && [ "$2" = "comment" ]; then
+  [ -n "${TR_TEST_COMMENT_FAILS:-}" ] && exit 1
+  exit 0
+fi
+case "$*" in
+  *notifications/threads/*) exit 0 ;;
+esac
+
 case "$q" in
   *review-requested*)
     jq -s '{items: .}' \

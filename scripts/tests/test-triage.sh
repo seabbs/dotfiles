@@ -14,6 +14,14 @@
 #   4. an item already listed is not listed again further down.
 #   5. a ci_activity notification becomes a CI row.
 #   6. each row carries the repo, number and thread an action needs.
+#   7. an ask on an issue is typed issue, not pr. Opening an issue number
+#      in octo's review mode fails.
+#   8. a CI row for a check suite carries no number. Its subject URL ends
+#      in a check suite id, which is numeric and is not a pull request.
+#   9. --dismiss marks the thread read.
+#  10. the comment --ask posts starts a line with the bot's name, which is
+#      the whole of its contract with the bot's scan.
+#  11. an empty ask posts nothing.
 #
 # Usage: test-triage.sh [path-to-scripts-dir]
 set -uo pipefail
@@ -32,11 +40,15 @@ chmod +x "$WORK/bin/gh" "$WORK/scripts/triage.sh"
 # own test, and what matters here is what triage does with the answer.
 cat > "$WORK/scripts/gh-notify.sh" <<'NOTIFY'
 #!/bin/bash
-printf 'ask\tseabbs-bot\tmention\t%s\t1276\t%s\t111\n' \
+printf 'ask\tseabbs-bot\tmention\t%s\t1276\t%s\t111\tpr\n' \
   "seabbs/bdbv-hub-modelling" "Fine-tuning question"
-printf 'keep\t%s\tci_activity\t%s\t77\t%s\t222\n' \
+printf 'ask\tseabbs-bot\tmention\t%s\t88\t%s\t444\tissue\n' \
+  "seabbs/dotfiles" "An ask on an issue"
+printf 'keep\t%s\tci_activity\t%s\t77\t%s\t222\tpr\n' \
   "github-actions[bot]" "EpiAware/Foo.jl" "AD workflow failed"
-printf 'muted\tseabbs-bot\tmention\tseabbs/other\t9\tpure noise\t333\n'
+printf 'keep\t%s\tci_activity\t%s\t\t%s\t555\t\n' \
+  "github-actions[bot]" "EpiAware/Bar.jl" "A check suite, no PR"
+printf 'muted\tseabbs-bot\tmention\tseabbs/other\t9\tpure noise\t333\tpr\n'
 NOTIFY
 chmod +x "$WORK/scripts/gh-notify.sh"
 
@@ -95,6 +107,51 @@ if [ "$repo" = "seabbs/bdbv-hub-modelling" ] && [ "$number" = "1276" ] \
   pass "rows carry the repo, number and thread an action needs"
 else
   bad "row fields wrong: type=$type repo=$repo n=$number thread=$thread"
+fi
+
+issuerow="$(grep -m1 'An ask on an issue' <<< "$out")"
+IFS=$'\t' read -r _ type _ _ _ <<< "$issuerow"
+[ "$type" = "issue" ] \
+  && pass "an ask on an issue is typed issue" \
+  || bad "an issue ask was typed $type"
+
+cirow="$(grep -m1 'A check suite, no PR' <<< "$out")"
+# Split on a non-whitespace separator, as triage.sh does: this row has
+# empty fields and a run of tabs reads as one.
+IFS=$'\037' read -r _ type repo number thread \
+  <<< "${cirow//$'\t'/$'\037'}"
+if [ -z "$number" ] && [ -z "$type" ] && [ "$thread" = "555" ]; then
+  pass "a check suite row carries no number to act on"
+else
+  bad "a check suite row was actionable: type=$type n=$number"
+fi
+
+# The actions, which only run when a row is chosen, so they are driven
+# here directly rather than through fzf.
+run_triage() { "$WORK/scripts/triage.sh" "$@" 2>&1; }
+
+: > "$TR_TEST_CALLS"
+run_triage --dismiss 222 >/dev/null
+grep -q 'api -X PATCH notifications/threads/222' "$TR_TEST_CALLS" \
+  && pass "--dismiss marks the thread read" \
+  || bad "--dismiss did not patch the thread: $(cat "$TR_TEST_CALLS")"
+
+: > "$TR_TEST_CALLS"
+out_ask="$(run_triage --ask seabbs/dotfiles 100 "fix the failing test")"
+if grep -q 'issue comment 100 -R seabbs/dotfiles' "$TR_TEST_CALLS" \
+  && grep -q -- '--body @seabbs-bot fix the failing test' \
+       "$TR_TEST_CALLS"; then
+  pass "the ask starts a line with the bot's name"
+else
+  bad "the ask body is wrong: $(cat "$TR_TEST_CALLS")"
+fi
+
+: > "$TR_TEST_CALLS"
+run_triage --ask seabbs/dotfiles 100 "" >/dev/null
+if grep -q 'issue comment' "$TR_TEST_CALLS"; then
+  bad "an empty ask posted something: $(cat "$TR_TEST_CALLS")"
+else
+  pass "an empty ask posts nothing"
 fi
 
 echo

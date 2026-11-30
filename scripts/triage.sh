@@ -11,9 +11,10 @@
 # hand. The bot's scan only claims a comment that starts a line with its
 # name and was written by you, so this is that comment and nothing special.
 #
-#   prefix + i         the popup (tmux)
+#   prefix + y         the popup (tmux)
 #   triage.sh          the same list, printed
 #   triage.sh --list   rows only, for the popup to reload
+#   triage.sh --ask R N TEXT   post the ask, which is what C-b does
 #
 # The sorting is deliberately mechanical and fast. Who caused a thing,
 # whether it is labelled, whether it is yours, whether CI shouted: none of
@@ -72,18 +73,28 @@ line_for() {
 }
 
 list_rows() {
-  local notify kind who reason repo number title thread author seen=""
+  local notify kind who reason repo number title thread itype author
+  local seen=""
   local bumps=""
 
   notify="$($NOTIFY --tsv 2>/dev/null)"
+  # Tabs are IFS whitespace, so a run of them reads as one separator and
+  # an empty column shifts every column after it along. A check suite has
+  # no number, so that empty column is normal here. Split on a separator
+  # that is not whitespace instead.
+  notify="${notify//$'\t'/$'\037'}"
 
   # 1. Someone is asking you something. The one thing here that is never
   #    noise, so it leads.
-  while IFS=$'\t' read -r kind who reason repo number title thread; do
+  while IFS=$'\037' read -r kind who reason repo number title thread \
+    itype; do
     [ "$kind" = "ask" ] || continue
+    # itype, not a hardcoded pr: an ask arrives on issues as often as on
+    # pull requests, and opening an issue number in octo's review mode
+    # fails rather than showing you the thing you were asked about.
     row "$(line_for ASK "$who" "$repo" "$title")" \
-      pr "$repo" "$number" "$thread"
-    seen="$seen $repo#$number"
+      "$itype" "$repo" "$number" "$thread"
+    [ -n "$number" ] && seen="$seen $repo#$number"
   done <<< "$notify"
 
   # 2. Your review was actually requested, which the inbox buries among
@@ -104,16 +115,24 @@ list_rows() {
   # 3. CI shouted. Taken from the notification feed rather than asked for
   #    per PR: the answer is already in the inbox, and a check call per
   #    open PR would cost more than everything else here put together.
-  while IFS=$'\t' read -r kind who reason repo number title thread; do
+  while IFS=$'\037' read -r kind who reason repo number title thread \
+    itype; do
     [ "$reason" = "ci_activity" ] || continue
-    case " $seen " in *" $repo#$number "*) continue ;; esac
+    # A check suite carries no pull request number, so the row is there to
+    # be seen and dismissed and the action fields stay empty. Passing the
+    # check suite id as a number would open someone else's pull request.
+    if [ -n "$number" ]; then
+      case " $seen " in *" $repo#$number "*) continue ;; esac
+      seen="$seen $repo#$number"
+    fi
     row "$(line_for CI "$who" "$repo" "$title")" \
-      pr "$repo" "$number" "$thread"
-    seen="$seen $repo#$number"
+      "$itype" "$repo" "$number" "$thread"
   done <<< "$notify"
 
   # 4. Yours and the bot's, open and not otherwise listed. Not work, but
-  #    the thing you forget: a PR of your own sitting unmerged.
+  #    the thing you forget: a PR of your own sitting unmerged. Repeated
+  #    author: qualifiers are OR-ed by the search API, so one call covers
+  #    both. Checked against it: 12 and 82 came back as 94.
   echo -e "───  your open PRs\t\t\t\t"
   while IFS=$'\t' read -r repo number title type author; do
     [ -n "$repo" ] || continue
@@ -163,10 +182,13 @@ delegate() {
     echo "nothing asked, so nothing posted" >&2
     return 1
   fi
-  gh issue comment "$number" -R "$repo" \
-    --body "@$BOT $what" >/dev/null 2>&1 \
-    && echo "asked $BOT on $repo#$number: $what" \
-    || echo "could not comment on $repo#$number" >&2
+  if gh issue comment "$number" -R "$repo" \
+    --body "@$BOT $what" >/dev/null 2>&1; then
+    echo "asked $BOT on $repo#$number: $what"
+    return 0
+  fi
+  echo "could not comment on $repo#$number" >&2
+  return 1
 }
 
 # Open a Claude session on it. prsesh for a PR, since it checks the branch
@@ -190,6 +212,7 @@ case "${1:-}" in
       >/dev/null 2>&1
     exit 0 ;;
   --open) shift; open_item "$@"; exit 0 ;;
+  --ask) shift; delegate "$@"; exit $? ;;
   --help|-h)
     awk 'NR > 1 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"
     exit 0 ;;
@@ -207,30 +230,40 @@ if [ -z "${TMUX:-}" ] && [ -z "${TRIAGE_FORCE_FZF:-}" ]; then
   exit 0
 fi
 
+# Quoted for the shell fzf runs these in, so a dotfiles path with a space
+# in it does not break reload and dismiss.
+SELF="$(printf '%q' "$0")"
+
 sel="$(fzf --ansi --no-sort --delimiter='\t' --with-nth=1 \
   --border-label ' needs you ' --prompt '  ' \
   --header \
     'Enter=octo  C-t=tuicr  C-a=agent  C-b=ask bot  C-d=dismiss  C-r=reload' \
-  --bind "ctrl-d:execute-silent($0 --dismiss {5})+reload($0 --list)" \
-  --bind "ctrl-r:reload($0 --list)" \
+  --bind "ctrl-d:execute-silent($SELF --dismiss {5})+reload($SELF --list)" \
+  --bind "ctrl-r:reload($SELF --list)" \
   --expect=ctrl-t,ctrl-a,ctrl-b <<< "$rows")"
 
 key="$(sed -n '1p' <<< "$sel")"
 line="$(sed -n '2p' <<< "$sel")"
 [ -n "$line" ] || exit 0
 
-IFS=$'\t' read -r _ type repo number _ <<< "$line"
+# Tabs are IFS whitespace, so a run of them reads as one separator and an
+# empty field would shift every field after it along. Split on a
+# separator that is not whitespace instead.
+IFS=$'\037' read -r _ type repo number _ <<< "${line//$'\t'/$'\037'}"
 [ -n "$repo" ] || exit 0
 
 case "$key" in
   ctrl-t) exec "$TUICR" "$repo" "$number" "$(repo_path "$repo")" ;;
   ctrl-a) dispatch_agent "$type" "$repo" "$number" ;;
   ctrl-b)
-    # Asked outside the popup, which has closed by now, so the prompt is
-    # visible and editable rather than squeezed into a picker.
+    # Still inside the popup: fzf has gone, so the prompt gets the whole
+    # width and is editable, rather than being squeezed into a picker.
     printf 'ask %s to do what on %s#%s?\n> ' "$BOT" "$repo" "$number"
     IFS= read -r what
-    delegate "$repo" "$number" "$what"
+    # display-popup -E closes the moment this exits, which would take the
+    # answer with it. Pause only on failure, so a posted comment does not
+    # cost a keystroke and a failed one is not mistaken for a posted one.
+    delegate "$repo" "$number" "$what" || read -r -t 10 -n 1 _ || true
     ;;
   *) open_item "$type" "$repo" "$number" ;;
 esac
