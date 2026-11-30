@@ -100,9 +100,17 @@ the cloud routine both write. The ledger is append only and merges by
 taking both sets of rows in time order; the one-line stamps take the later
 value. `scripts/tests/test-bot-state.sh` holds that case.
 
-The state repository is private and must exist before the first run. It
-holds review targets, costs and timestamps, which is not secret, but it is
-not worth publishing either.
+The state repository is private and must exist before the first run:
+
+    gh repo create seabbs/bot-state --private \
+      --description "Ledgers for the unattended agent bots"
+    gh api -X PUT repos/seabbs/bot-state/collaborators/seabbs-bot \
+      -f permission=push
+
+It holds review targets, costs and timestamps, which is not secret, but it
+is not worth publishing either. seabbs-bot needs push on it, and the
+fine-grained PAT used as `GH_TOKEN` needs it in scope, or the push at the
+end of every run fails and the next run starts with no memory.
 
 ## Secrets the reviewer needs
 
