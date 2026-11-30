@@ -161,6 +161,11 @@ commit_staged() {
 # later one is the true one.
 merge_into() {
   local theirs="$1" ours="$2" f
+  # The branch may now be at a commit with no directory for this bot at
+  # all, which is what a second bot pushing to the same state repo
+  # between our fetch and our push looks like. Without this the copies
+  # below fail and the run loses its ledger without saying so.
+  mkdir -p "$theirs"
   for f in $TRACKED; do
     [ -f "$ours/$f" ] || continue
     if [ ! -f "$theirs/$f" ]; then

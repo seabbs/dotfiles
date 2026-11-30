@@ -21,7 +21,9 @@
 #      skipping every PR.
 #   6. BOT_STATE_OFF makes both commands no-ops, so a host that keeps its
 #      own disk needs no second code path.
-#   7. a push to an unreachable repo fails loudly. Silently carrying on
+#   7. a second bot pushing to the same repo between our fetch and our
+#      push does not take our files with it.
+#   8. a push to an unreachable repo fails loudly. Silently carrying on
 #      would lose the run's record with nothing to show for it.
 #
 # Usage: test-bot-state.sh [path-to-scripts-dir]
@@ -137,6 +139,47 @@ if [ "$(wc -l < "$check/review-bot/since" | tr -d ' ')" = "1" ] \
   pass "the one-line stamps survive the merge as one line"
 else
   bad "a one-line stamp came back with more than one line"
+fi
+
+# A different bot pushing to the same state repo moves the branch to a
+# commit that has no review-bot/ at all. Rebuilding on top of that must
+# not drop our own files: it used to, silently, while still reporting
+# the push as done.
+O2="$WORK/origin2.git"
+git init -q --bare -b main "$O2"
+s2="$WORK/seed2"
+git init -q -b main "$s2"
+echo seed > "$s2/README.md"
+git -C "$s2" -c user.name=t -c user.email=t@t add -A
+git -C "$s2" -c user.name=t -c user.email=t@t commit -qm init
+git -C "$s2" push -q "$O2" main
+
+host epsilon
+export BOT_STATE_REPO="$O2"
+mkdir -p "$STATE/posted"
+printf '2026-11-01T00:00:00Z\n' > "$STATE/since"
+printf '2026-11-30T12:00:00Z\n' > "$STATE/last-poll"
+printf '2026-11-30T12:00:00Z\tseabbs/d#4\tbeef000\tfirst pass\t1\t0.44\n' \
+  > "$STATE/reviews.log"
+echo '{"pr":4}' > "$STATE/posted/d-4.json"
+"$S" pull >/dev/null 2>&1
+
+mkdir -p "$s2/summon-bot"
+echo notes > "$s2/summon-bot/notes"
+git -C "$s2" -c user.name=t -c user.email=t@t add -A
+git -C "$s2" -c user.name=t -c user.email=t@t commit -qm "other bot"
+git -C "$s2" push -q "$O2" main
+
+"$S" push >/dev/null 2>&1
+rm -rf "$check"
+git clone -q "$O2" "$check"
+if grep -q 'seabbs/d#4' "$check/review-bot/reviews.log" 2>/dev/null \
+  && [ -f "$check/review-bot/since" ] \
+  && [ -f "$check/review-bot/last-poll" ] \
+  && [ -f "$check/summon-bot/notes" ]; then
+  pass "a second bot pushing in between does not drop our ledger"
+else
+  bad "the push dropped review-bot's own files"
 fi
 
 host gamma
