@@ -25,10 +25,12 @@ return {
     nes = { enabled = false },
     cli = {
       mux = { enabled = true, backend = "tmux", create = "split" },
-      -- Added to sidekick's own library rather than replacing it, so
-      -- <leader>ap still offers explain/fix/tests alongside these.
+      -- Added to sidekick's own library, so <leader>ap still offers
+      -- explain, fix, optimize and tests alongside these. Named
+      -- standards rather than review because sidekick ships its own
+      -- review prompt and a second one here would replace it silently.
       prompts = {
-        review = "Review {this} against the standards in CLAUDE.md.",
+        standards = "Review {this} against the standards in CLAUDE.md.",
         tidy = "Tidy {this} without changing what it does.",
         why = "Why is {this} written this way? Check git history.",
       },

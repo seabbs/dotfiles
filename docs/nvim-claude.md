@@ -10,8 +10,7 @@ From Claude you open files back in the nvim you are already using.
 
 ## nvim to Claude
 
-[sidekick.nvim](https://github.com/folke/sidekick.nvim) owns this side.
-`nvim/lua/plugins/sidekick.lua` is the config.
+[sidekick.nvim](https://github.com/folke/sidekick.nvim) owns this side, configured in `nvim/lua/plugins/sidekick.lua`.
 
 | Key | Mode | Does |
 |---|---|---|
@@ -26,16 +25,17 @@ From Claude you open files back in the nvim you are already using.
 | `<leader>aX` | n | Send every diagnostic in the workspace |
 | `<leader>aq` | n | Send the quickfix list as "fix these" |
 | `<leader>ap` | n, x | Pick a prompt from the library |
+| `<leader>as` | n | Switch to another CLI tool |
 
-`<leader>at` is the one to reach for.
-In a file buffer it sends the cursor position, so Claude reads the file
-itself rather than a pasted fragment.
-In visual mode it sends the selection.
+`<leader>as` and `<leader>uN` come from LazyVim's sidekick extra rather than from this config.
 
-The prompt library behind `<leader>ap` holds sidekick's own entries
-(explain, fix, optimize, tests, document) plus three added here: review
-against `CLAUDE.md`, tidy without changing behaviour, and why is this
-written this way.
+Reach for `<leader>at` by default.
+In a file buffer it sends the cursor position, so Claude opens the file itself rather than reading a pasted fragment.
+That holds in visual mode too: it sends the selected range as a location, not the text.
+When you want the text itself, use `<leader>av`.
+
+The prompt library behind `<leader>ap` holds sidekick's own entries (explain, fix, optimize, review, tests, document) plus three added here.
+`standards` reviews against `CLAUDE.md`, `tidy` rewrites without changing behaviour, and `why` asks why something is written the way it is.
 
 Claude's pane is an ordinary tmux pane.
 `<C-h>`, `<C-j>`, `<C-k>` and `<C-l>` move back out of it.
@@ -49,16 +49,13 @@ Claude's pane is an ordinary tmux pane.
     open-in-nvim.sh --no-focus a.R b.R
 
 It opens in the nvim already running in this tmux session.
-nvim publishes its server address on its own tmux pane as `@nvim_server`
-(`nvim/lua/config/autocmds.lua`), and the script reads that back.
-`nvim/lua/util/remote_open.lua` then picks an editing window, so a file
-never lands in a terminal pane or a floating window.
+nvim publishes its server address on its own tmux pane as `@nvim_server` (`nvim/lua/config/autocmds.lua`), and the script reads that back.
+`nvim/lua/util/remote_open.lua` then picks an editing window, so a file never lands in a terminal pane or a floating window.
 
 With no nvim running it opens a new tmux split instead.
 
 The `/show-diff` skill is the same idea for a whole change set.
-It opens diffview.nvim in a split so you can read what an agent just did
-without leaving tmux.
+It opens diffview.nvim in a split so you can read what an agent just did without leaving tmux.
 
 ## Reviewing a pull request in nvim
 
@@ -69,33 +66,24 @@ Three tools, each for a different job.
 This is the default for "show me the change".
 
 **octo.nvim** for the review itself.
-`scripts/octo-review.sh owner/repo N <path> review` opens the PR in a new
-tmux window and starts a review once the buffer has loaded.
+`scripts/octo-review.sh owner/repo N <path> review` opens the PR in a new tmux window and starts a review once the buffer has loaded.
 gh-dash binds it to `E` for editing metadata and `D` for review mode.
-Inside: `<space>ca` adds an inline comment, `<space>sa` adds a suggestion,
-`]q` and `[q` move between files, `<C-m>` submits as a comment,
-`<C-a>` approves, `<C-c>` closes the tab.
-Starting a review creates a pending review on GitHub immediately, visible
-only to you until you submit it or run `Octo review discard`.
+Inside: `<space>ca` adds an inline comment, `<space>sa` adds a suggestion, `]q` and `[q` move between files, `<C-m>` submits as a comment, `<C-a>` approves, `<C-c>` closes the tab.
+Starting a review creates a pending review on GitHub immediately, visible only to you until you submit it or run `Octo review discard`.
 
 **diffview.nvim** for local branches, through `/show-diff`.
 
 Octo acts as `seabbs`, not `seabbs-bot`.
-It takes its token from `gh auth token --user seabbs` and says so loudly
-if that fails, because the failure mode is a review silently posted by the
-wrong account.
+It takes its token from `gh auth token --user seabbs` and says so loudly if that fails, because the failure mode is a review silently posted by the wrong account.
 
-The review bot's findings arrive as ordinary PR review threads, so they
-show up in octo's review mode with everything else.
+The review bot's findings arrive as ordinary PR review threads, so they show up in octo's review mode with everything else.
 
 ## What changed from claudecode.nvim
 
-Claude used to run inside nvim as a terminal buffer, and diffs were
-accepted or rejected in the editor.
+Claude used to run inside nvim as a terminal buffer, and diffs were accepted or rejected in the editor.
 Now it runs in tmux and diffs are read in tuicr or diffview.
 
-Gone: `<leader>ac`, `<leader>af` as "focus", `<leader>ar`, `<leader>aC`,
-`<leader>am`, `<leader>ab`, and the in-editor diff accept and deny.
+Gone: `<leader>ac`, `<leader>af` as "focus", `<leader>ar`, `<leader>aC`, `<leader>am`, `<leader>ab`, and the in-editor diff accept and deny.
 
 Watch out for `<leader>aa`.
 It used to accept a diff.
@@ -103,11 +91,8 @@ It now toggles Claude.
 
 ## Starting a project
 
-`tmuxinator start project <name> <path>` gives nvim on the left, an agent
-pane top right, and a Julia or R REPL below it.
+`tmuxinator start project <name> <path>` gives nvim on the left, an agent pane top right, and a Julia or R REPL below it.
 
 That agent pane is a Claude you drive by hand.
-sidekick's keys talk to a Claude it starts itself, which is a different
-session in a different pane.
-To keep one Claude per project, leave the tmuxinator pane for a shell and
-start Claude with `<leader>aa` from nvim.
+sidekick's keys talk to a Claude it starts itself, which is a different session in a different pane.
+To keep one Claude per project, leave the tmuxinator pane for a shell and start Claude with `<leader>aa` from nvim.
