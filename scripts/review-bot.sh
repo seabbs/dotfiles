@@ -24,6 +24,7 @@
 #   review-bot.sh --pr owner/repo#42  review one PR now, skipping discovery
 #   review-bot.sh --force             ignore "already reviewed" state
 #   review-bot.sh --list              show what it would pick up, then stop
+#   review-bot.sh --list --json       the same, as JSON for another agent
 #   review-bot.sh --tidy owner/repo#42  hide this PR's handled bot reviews
 #
 # Interactive runs print to the terminal. Cron runs log only.
@@ -97,6 +98,8 @@ REPO_CACHE="$CACHE_DIR/repos"
 STANDARDS_DIR="$CACHE_DIR/standards"
 POSTED_DIR="$STATE_DIR/posted"
 LOCK_FILE="$CACHE_DIR/lock"
+# Where run_review leaves the cost and turn count for its caller.
+COST_FILE="$STATE_DIR/last-cost"
 mkdir -p "$REPO_CACHE" "$STANDARDS_DIR" "$POSTED_DIR"
 
 DRY_RUN=false
@@ -634,6 +637,9 @@ PROMPT
 run_review() {
   local dir="$1" prompt="$2" out
   local -a wrap=()
+  # Cleared first: a run that fails before the model answers must not
+  # leave the previous review's cost to be read as this one's.
+  : > "$COST_FILE"
   if $SANDBOX; then
     if command -v bwrap >/dev/null; then
       prepare_sandbox
@@ -645,7 +651,12 @@ run_review() {
   fi
   # --safe-mode: no CLAUDE.md, skills, plugins, hooks or MCP servers. The
   # prompt is self-contained and a reviewer wants none of that machinery.
-  out="$(cd "$dir" && timeout "$TIMEOUT" "${wrap[@]}" claude -p "$prompt" \
+  # "${wrap[@]+...}" rather than "${wrap[@]}": with no bwrap the array is
+  # empty, and bash 3.2 under set -u calls that an unbound variable and
+  # kills the subshell before claude runs. archie is on bash 5 so this
+  # only ever showed up as a dry run on the Mac returning no review.
+  out="$(cd "$dir" && timeout "$TIMEOUT" ${wrap[@]+"${wrap[@]}"} \
+    claude -p "$prompt" \
     --model "$MODEL" \
     --safe-mode \
     --output-format json \
@@ -657,8 +668,13 @@ run_review() {
   printf '%s' "$out" > "$STATE_DIR/last-claude-raw.json"
   # Recorded per review so a run that suddenly costs ten times the usual
   # is visible in the ledger rather than only on a bill.
-  LAST_COST="$(jq -r '.total_cost_usd // empty' <<< "$out" 2>/dev/null)"
-  LAST_TURNS="$(jq -r '.num_turns // empty' <<< "$out" 2>/dev/null)"
+  #
+  # Through a file rather than a variable. run_review is called in a
+  # command substitution, so it runs in a subshell and an assignment here
+  # dies with it. That is why every row of the ledger read "cost $? over ?
+  # turns": the numbers were read correctly and then thrown away.
+  jq -r '[(.total_cost_usd // ""), (.num_turns // "")] | @tsv' \
+    <<< "$out" > "$COST_FILE" 2>/dev/null
   # Unwrap the CLI envelope, then pull the JSON object out of whatever
   # wrapping the model added around it.
   jq -r '.result // empty' <<< "$out" \
@@ -849,6 +865,7 @@ treat their size as part of the change: $noise"
     return 1
   fi
 
+  IFS=$'\t' read -r LAST_COST LAST_TURNS < "$COST_FILE" 2>/dev/null
   review="$(sanitise_review "$repo" "$pr" "$review")" || return 1
   post_review "$repo" "$pr" "$sha" "$review" "$reason" || return 1
 
@@ -1003,6 +1020,7 @@ fi
 $LIST_ONLY || sync_standards
 reviewed=0
 ERRORS=0
+LIST_JSON=""
 while read -r repo pr; do
   [ -n "${repo:-}" ] || continue
   meta="$(gh pr view "$pr" -R "$repo" --json "$META_FIELDS" 2>/dev/null)"
@@ -1016,6 +1034,17 @@ while read -r repo pr; do
   esac
   if $LIST_ONLY; then
     log "  would review $repo#$pr ($reason)"
+    # --list --json is the machine-readable form of the same decision, so
+    # a caller that does the reviewing itself (the cloud routine) uses
+    # these gates rather than a second copy of them that can drift.
+    $AS_JSON && LIST_JSON="$LIST_JSON$(jq -cn \
+      --arg repo "$repo" --arg reason "$reason" --argjson meta "$meta" \
+      --argjson pr "$pr" \
+      '{repo: $repo, number: $pr, reason: $reason, title: $meta.title,
+        url: $meta.url, author: $meta.author.login, sha: $meta.headRefOid,
+        base: $meta.baseRefName,
+        lines: (($meta.additions // 0) + ($meta.deletions // 0))}')
+"
     continue
   fi
 
@@ -1023,6 +1052,10 @@ while read -r repo pr; do
   [ "$reviewed" -ge "$MAX_PRS" ] && { log "hit the $MAX_PRS per-run cap"
     break; }
 done < <(candidates)
+
+if $LIST_ONLY && $AS_JSON; then
+  printf '%s' "$LIST_JSON" | jq -s .
+fi
 
 # Tidy every reviewed PR touched recently: the agent's replies land
 # between polls, so this is where their threads get closed and hidden.

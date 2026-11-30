@@ -28,6 +28,14 @@ SHA="${RB_TEST_SHA:-deadbeef}"
 FILES_LINES="${RB_TEST_FILES_LINES:-9000}"
 ASK_AT="${RB_TEST_ASK_AT:-2026-09-28T10:18:15Z}"
 
+# A checkout, for the tests that need review-bot to reach the model.
+# Without RB_TEST_ORIGIN this fails, which is what the tests that stop at
+# the size decision already expect.
+if [ "$1" = "repo" ] && [ "$2" = "clone" ]; then
+  [ -n "${RB_TEST_ORIGIN:-}" ] || exit 1
+  exec git clone --quiet "$RB_TEST_ORIGIN" "$4"
+fi
+
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
   case "$json_arg" in
     reviews)
