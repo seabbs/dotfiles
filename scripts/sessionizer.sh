@@ -16,6 +16,8 @@
 #   Ctrl-p  show projects only
 #   Ctrl-w  show worktrees across all repos
 #   Ctrl-e  show extra roots only (home, notes, …)
+#   [clone] rows appear while scoped home (Ctrl-r): a repo that is on a hub
+#           and not here yet. Enter clones it and opens it locally.
 #   Ctrl-d  kill selected session
 #   Enter   switch to / create session
 #           (unmatched query → session at $HOME)
@@ -263,6 +265,7 @@ list_all() {
   echo "────────────"
   list_extras
   list_projects
+  list_clonable
 }
 
 list_windows() {
@@ -462,6 +465,83 @@ hub_with_project() {
   done
 }
 
+# A repo's identity across machines, for comparing two directory listings:
+# lowercased basename with a trailing .jl dropped. archie holds Julia repos
+# without the suffix (EpiAware/ComposableRecurrences) while GitHub and this
+# machine keep it (ComposableRecurrences.jl), so comparing the paths as
+# written lists a repo as missing here forever after it has been cloned.
+repo_key() {
+  local b="${1##*/}"
+  printf '%s' "${b%.jl}" | tr '[:upper:]' '[:lower:]'
+}
+
+# Repos that exist on a hub and not here, as "[clone] org/repo".
+#
+# Only while the picker is scoped home. In "all" scope the repo already has a
+# plain row, and picking that opens it on the hub, which is the point of the
+# cross-host open; two rows for one repo would be worse than none. Scoped
+# home that row is gone, because home means local and the repo is not local
+# yet, and before this there was no way to say "bring it here" at all.
+list_clonable() {
+  [[ "$(host_scope)" == "home" ]] || return 0
+  local h rel key
+  declare -A seen_key=()
+  while IFS= read -r rel; do
+    [ -n "$rel" ] && seen_key["$(repo_key "$rel")"]=1
+  done < <(list_projects_local)
+  for h in $(remote_hubs); do
+    [ -f "$CACHE_DIR/$h-projects" ] || continue
+    while IFS= read -r rel; do
+      [ -n "$rel" ] || continue
+      key="$(repo_key "$rel")"
+      [ -n "${seen_key[$key]:-}" ] && continue
+      seen_key["$key"]=1
+      echo "[clone] $rel"
+    done < "$CACHE_DIR/$h-projects"
+  done
+}
+
+# Clone a hub-only repo onto this machine and open it here. $1=org/repo as the
+# hub spells it.
+#
+# The slug comes from the hub clone's own origin, not from its path: the two
+# are not always the same (archie's ~/code/EpiAware/ComposableRecurrences is
+# github.com/EpiAware/ComposableRecurrences.jl), and cloning the path would
+# either fail or land the repo under a name GitHub does not use.
+bring_home() {
+  local rel="$1" hub url slug owner repo dest_org dest session
+  hub="$(hub_with_project "$rel")"
+  if [ -z "$hub" ]; then
+    slog "no hub has $rel, nothing to clone"
+    return 1
+  fi
+  url="$(ssh "$hub" "git -C ~/code/$rel remote get-url origin" 2>/dev/null)"
+  slug="$(slug_from_url "${url:-}")"
+  # A hub clone with no GitHub origin: take the path and let the clone fail
+  # loudly rather than guessing at a different name.
+  slug="${slug:-$rel}"
+  owner="${slug%%/*}"; repo="${slug##*/}"
+  dest_org="$(org_dir_for "$owner")"
+  dest="$CODE_DIR/$dest_org/$repo"
+  session="$(sanitize_session "$repo")"
+
+  if [ ! -d "$dest" ]; then
+    mkdir -p "$CODE_DIR/$dest_org"
+    [ -n "${TMUX:-}" ] && tmux display-message -d 4000 "cloning $slug …"
+    if ! git clone "https://github.com/$slug.git" "$dest" 2>/dev/null; then
+      slog "clone of $slug failed"
+      return 1
+    fi
+  fi
+
+  # Local from here on, whatever the picker was scoped to when the row was
+  # drawn, so the window step does not go looking for this session on the hub.
+  echo home > "$HOST_STATE"
+  tmux has-session -t "=$session" 2>/dev/null \
+    || tmuxinator start project "$session" "$dest" --no-attach
+  printf '%s' "$session"
+}
+
 # Map a (sanitised) session name back to an "org/repo" by scanning a hub's
 # cached project list, so a session scoped to the hub in the window step can be
 # created from its repo. Matches on the sanitised basename so dotted repos
@@ -503,7 +583,13 @@ local_repo_for_session() {
 gh_slug_for() {
   local url
   url=$(git -C "$CODE_DIR/$1" remote get-url origin 2>/dev/null) || return 0
-  url="${url%.git}"
+  slug_from_url "$url"
+}
+
+# "owner/repo" from a git remote URL, ssh or https, or nothing when it is not
+# a GitHub one. $1=url.
+slug_from_url() {
+  local url="${1%.git}"
   case "$url" in
     *github.com*) ;;
     *) return 0 ;;
@@ -537,23 +623,48 @@ GH_OWNERS="${GH_OWNERS:-seabbs epinowcast epiforecasts EpiAware nfidd}"
 # Your own + org repos as "[gh] owner/repo", printed instantly from cache and
 # refreshed in the background (the gh API round-trips are slow). Mirrors the
 # remote_cached pattern so C-g never blocks.
-list_github() {
-  local cache="$CACHE_DIR/github-repos" lock o
-  [ -f "$cache" ] && cat "$cache"
-  lock="$cache.lock"
+GH_CACHE="$CACHE_DIR/github-repos"
+
+# Seconds before the repo list is considered old. The picker kicks a refresh
+# when it starts and the list is older than this, so the view is current the
+# first time C-g is pressed rather than the second. Without it the cache was
+# only ever refreshed by pressing C-g, which left it four months stale and
+# silently missing every repo made since.
+GH_CACHE_TTL="${GH_CACHE_TTL:-86400}"
+
+mtime_of() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null; }
+
+# Rebuild the repo list in the background, under a lock. Returns at once.
+refresh_github_cache() {
+  local lock="$GH_CACHE.lock" lmt o
   if [ -d "$lock" ]; then
-    local lmt
-    lmt=$(stat -f %m "$lock" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || echo 0)
-    [ "$(( $(date +%s) - lmt ))" -ge 60 ] && rmdir "$lock" 2>/dev/null
+    lmt="$(mtime_of "$lock")"
+    [ -n "$lmt" ] && [ "$(( $(date +%s) - lmt ))" -ge 60 ] && \
+      rmdir "$lock" 2>/dev/null
   fi
-  if mkdir "$lock" 2>/dev/null; then
-    ( for o in $GH_OWNERS; do
-        gh repo list "$o" --no-archived --limit 200 \
-          --json nameWithOwner --jq '.[].nameWithOwner' 2>/dev/null
-      done | sort -u | sed 's/^/[gh] /' >"$cache.tmp" \
-        && mv "$cache.tmp" "$cache"
-      rm -f "$cache.tmp"; rmdir "$lock" ) >/dev/null 2>&1 &
+  mkdir "$lock" 2>/dev/null || return 0
+  ( for o in $GH_OWNERS; do
+      gh repo list "$o" --no-archived --limit 200 \
+        --json nameWithOwner --jq '.[].nameWithOwner' 2>/dev/null
+    done | sort -u | sed 's/^/[gh] /' >"$GH_CACHE.tmp"
+    # Only over the top of a good list: a gh that is logged out or offline
+    # returns nothing, and an empty answer is not news that every repo is gone.
+    [ -s "$GH_CACHE.tmp" ] && mv "$GH_CACHE.tmp" "$GH_CACHE"
+    rm -f "$GH_CACHE.tmp"; rmdir "$lock" ) >/dev/null 2>&1 &
+}
+
+# Refresh only when the list is older than the TTL, or missing.
+refresh_github_if_stale() {
+  local mt
+  mt="$(mtime_of "$GH_CACHE")"
+  if [ -z "$mt" ] || [ "$(( $(date +%s) - mt ))" -ge "$GH_CACHE_TTL" ]; then
+    refresh_github_cache
   fi
+}
+
+list_github() {
+  [ -f "$GH_CACHE" ] && cat "$GH_CACHE"
+  refresh_github_cache
 }
 
 # Search all of GitHub for $1 (⌥g in the picker), as "[gh] owner/repo".
@@ -943,9 +1054,12 @@ case "${1:-}" in
   --list-all)      list_all; exit 0 ;;
   --list-sessions) list_sessions; exit 0 ;;
   --list-projects)   list_projects; exit 0 ;;
+  --list-clonable)   list_clonable; exit 0 ;;
+  --bring-home)      bring_home "$2" >/dev/null; exit $? ;;
   --list-worktrees)  list_worktrees; exit 0 ;;
   --list-orgs)       list_orgs; exit 0 ;;
   --list-github)     list_github; exit 0 ;;
+  --refresh-github)  refresh_github_if_stale; exit 0 ;;
   --search-github)   search_github "$2"; exit 0 ;;
   --list-extras)     list_extras; exit 0 ;;
   --drop-hub-gateways)
@@ -1037,12 +1151,15 @@ esac
 echo all > "$HOST_STATE"
 
 # Step 1: pick a session or project
+refresh_github_if_stale
+PICKER_HEADER='C-a all  C-s sessions  C-r host (home=[clone])  C-p projects'
+PICKER_HEADER="$PICKER_HEADER  C-w worktrees  C-o orgs"
+PICKER_HEADER="$PICKER_HEADER  C-g github(⌥g=all)  C-e extras  C-d kill"
 result=$(list_all | fzf \
   --no-sort \
   --border-label ' sessions ' \
   --prompt '  ' \
-  --header \
-    'C-a all  C-s sessions  C-r host  C-p projects  C-w worktrees  C-o orgs  C-g github(⌥g=all)  C-e extras  C-d kill' \
+  --header "$PICKER_HEADER" \
   --print-query \
   --bind 'tab:down,btab:up' \
   --bind "ctrl-a:change-prompt(  )+reload($0 --list-all)" \
@@ -1072,6 +1189,16 @@ selected=$(echo "$result" | sed -n '2p')
 # one of its PRs — on a chosen host, cloned on demand.
 if [[ "$selected" == "[gh] "* ]]; then
   open_github_repo "${selected#\[gh\] }"
+  exit 0
+fi
+
+# A hub-only repo, picked while scoped home: clone it here, then fall through
+# to the window step so the same keystroke can open its main window or start a
+# feature branch, exactly as it would for a repo that was already local.
+if [[ "$selected" == "[clone] "* ]]; then
+  session="$(bring_home "${selected#\[clone\] }")" || exit 0
+  [[ -n "$session" ]] || exit 0
+  pick_window "$session"
   exit 0
 fi
 
