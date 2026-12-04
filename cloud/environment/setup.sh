@@ -22,12 +22,14 @@ have() { command -v "$1" >/dev/null 2>&1; }
 SUDO=""
 [ "$(id -u)" -eq 0 ] || SUDO="sudo"
 
+# bubblewrap sandboxes each review; util-linux supplies flock.
 log "apt packages"
 export DEBIAN_FRONTEND=noninteractive
 $SUDO apt-get update -qq
 $SUDO apt-get install -y -qq --no-install-recommends \
   build-essential ca-certificates curl git jq gnupg \
   libcurl4-openssl-dev libssl-dev libxml2-dev libgit2-dev \
+  bubblewrap util-linux \
   pandoc >/dev/null
 
 # gh: the agent does everything through it, so a missing gh is a dead run.

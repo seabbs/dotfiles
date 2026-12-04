@@ -24,6 +24,7 @@
 #   review-bot.sh --pr owner/repo#42  review one PR now, skipping discovery
 #   review-bot.sh --force             ignore "already reviewed" state
 #   review-bot.sh --list              show what it would pick up, then stop
+#   review-bot.sh --list --json       the same, as JSON for another agent
 #   review-bot.sh --tidy owner/repo#42  hide this PR's handled bot reviews
 #
 # Interactive runs print to the terminal. Cron runs log only.
@@ -97,6 +98,8 @@ REPO_CACHE="$CACHE_DIR/repos"
 STANDARDS_DIR="$CACHE_DIR/standards"
 POSTED_DIR="$STATE_DIR/posted"
 LOCK_FILE="$CACHE_DIR/lock"
+# Where run_review leaves the cost and turn count for its caller.
+COST_FILE="$STATE_DIR/last-cost"
 mkdir -p "$REPO_CACHE" "$STANDARDS_DIR" "$POSTED_DIR"
 
 DRY_RUN=false
@@ -634,18 +637,36 @@ PROMPT
 run_review() {
   local dir="$1" prompt="$2" out
   local -a wrap=()
+  # Cleared first, so a run that fails before the model answers cannot
+  # have the previous review's cost read as its own.
+  : > "$COST_FILE"
   if $SANDBOX; then
     if command -v bwrap >/dev/null; then
       prepare_sandbox
-      mapfile -d '' -t wrap \
-        < <(sandbox_prefix "$dir" "$STANDARDS_DIR")
+      # mapfile -d is bash 4.4+, so on bash 3.2 this fails and the
+      # review runs unsandboxed. Say so rather than doing it quietly.
+      if ! mapfile -d '' -t wrap \
+        < <(sandbox_prefix "$dir" "$STANDARDS_DIR") 2>/dev/null; then
+        wrap=()
+        log "  could not build the bwrap command, running unsandboxed"
+      fi
     else
       log "  bwrap missing, running unsandboxed"
     fi
   fi
+  # A host holding the app key must not fall back to reading someone
+  # else's diff unsandboxed. Set there, left unset on a Mac, which has no
+  # bwrap and posts nothing.
+  if [ -n "${REVIEW_BOT_REQUIRE_SANDBOX:-}" ] && [ ${#wrap[@]} -eq 0 ]; then
+    log "  no sandbox and REVIEW_BOT_REQUIRE_SANDBOX set, not reviewing"
+    return 1
+  fi
   # --safe-mode: no CLAUDE.md, skills, plugins, hooks or MCP servers. The
   # prompt is self-contained and a reviewer wants none of that machinery.
-  out="$(cd "$dir" && timeout "$TIMEOUT" "${wrap[@]}" claude -p "$prompt" \
+  # "${wrap[@]+...}" rather than "${wrap[@]}": bash 3.2 under set -u
+  # treats an empty array as unbound and kills the subshell.
+  out="$(cd "$dir" && timeout "$TIMEOUT" ${wrap[@]+"${wrap[@]}"} \
+    claude -p "$prompt" \
     --model "$MODEL" \
     --safe-mode \
     --output-format json \
@@ -655,10 +676,10 @@ run_review() {
     --disallowedTools "Write" "Edit" "WebFetch" "WebSearch" "Bash(gh:*)" \
     2>"$STATE_DIR/last-claude-stderr.log")" || return 1
   printf '%s' "$out" > "$STATE_DIR/last-claude-raw.json"
-  # Recorded per review so a run that suddenly costs ten times the usual
-  # is visible in the ledger rather than only on a bill.
-  LAST_COST="$(jq -r '.total_cost_usd // empty' <<< "$out" 2>/dev/null)"
-  LAST_TURNS="$(jq -r '.num_turns // empty' <<< "$out" 2>/dev/null)"
+  # Through a file, not a variable: run_review is called in a command
+  # substitution, so an assignment here dies with the subshell.
+  jq -r '[(.total_cost_usd // ""), (.num_turns // "")] | @tsv' \
+    <<< "$out" > "$COST_FILE" 2>/dev/null
   # Unwrap the CLI envelope, then pull the JSON object out of whatever
   # wrapping the model added around it.
   jq -r '.result // empty' <<< "$out" \
@@ -849,6 +870,7 @@ treat their size as part of the change: $noise"
     return 1
   fi
 
+  IFS=$'\t' read -r LAST_COST LAST_TURNS < "$COST_FILE" 2>/dev/null
   review="$(sanitise_review "$repo" "$pr" "$review")" || return 1
   post_review "$repo" "$pr" "$sha" "$review" "$reason" || return 1
 
@@ -983,7 +1005,12 @@ if [ -n "$TIDY_PR" ]; then
   exit 0
 fi
 
-if [ ! -f "$SINCE_FILE" ]; then
+# REVIEW_BOT_SINCE pins the stamp for a host with no disk of its own. A
+# cloud run starts on an empty state directory, so without it every run
+# is a first run, the stamp is set to now, and nothing matches.
+if [ -n "${REVIEW_BOT_SINCE:-}" ]; then
+  printf '%s\n' "$REVIEW_BOT_SINCE" > "$SINCE_FILE"
+elif [ ! -f "$SINCE_FILE" ]; then
   date -u +%Y-%m-%dT%H:%M:%SZ > "$SINCE_FILE"
   log "first run: only PRs opened after $(cat "$SINCE_FILE") are picked up"
 fi
@@ -1003,6 +1030,7 @@ fi
 $LIST_ONLY || sync_standards
 reviewed=0
 ERRORS=0
+LIST_JSON=""
 while read -r repo pr; do
   [ -n "${repo:-}" ] || continue
   meta="$(gh pr view "$pr" -R "$repo" --json "$META_FIELDS" 2>/dev/null)"
@@ -1016,6 +1044,17 @@ while read -r repo pr; do
   esac
   if $LIST_ONLY; then
     log "  would review $repo#$pr ($reason)"
+    # --list --json is the machine-readable form of the same decision, so
+    # a caller that does the reviewing itself (the cloud routine) uses
+    # these gates rather than a second copy of them that can drift.
+    $AS_JSON && LIST_JSON="$LIST_JSON$(jq -cn \
+      --arg repo "$repo" --arg reason "$reason" --argjson meta "$meta" \
+      --argjson pr "$pr" \
+      '{repo: $repo, number: $pr, reason: $reason, title: $meta.title,
+        url: $meta.url, author: $meta.author.login, sha: $meta.headRefOid,
+        base: $meta.baseRefName,
+        lines: (($meta.additions // 0) + ($meta.deletions // 0))}')
+"
     continue
   fi
 
@@ -1023,6 +1062,10 @@ while read -r repo pr; do
   [ "$reviewed" -ge "$MAX_PRS" ] && { log "hit the $MAX_PRS per-run cap"
     break; }
 done < <(candidates)
+
+if $LIST_ONLY && $AS_JSON; then
+  printf '%s' "$LIST_JSON" | jq -s .
+fi
 
 # Tidy every reviewed PR touched recently: the agent's replies land
 # between polls, so this is where their threads get closed and hidden.

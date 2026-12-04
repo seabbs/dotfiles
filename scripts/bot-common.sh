@@ -114,7 +114,7 @@ sandbox_prefix() {
     --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp \
     --bind "$SANDBOX_HOME" "$HOME" \
     --bind "$work" "$work" \
-    "${extra[@]}" \
+    ${extra[@]+"${extra[@]}"} \
     --unshare-pid --unshare-ipc --unshare-uts --die-with-parent \
     --chdir "$work" --
 }
