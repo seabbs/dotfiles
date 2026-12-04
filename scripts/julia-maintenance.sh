@@ -56,6 +56,35 @@ fi
 
 log "julia" "$($JULIA --version 2>&1)"
 
+# A juliaup minor bump moves the default environment (@v1.13 -> @v1.14)
+# and leaves every package behind in the old one. The only sign used to be
+# startup.jl printing "N REPL package(s) not loaded" at the next REPL, and
+# the fix was to run setup-packages.jl by hand. The default channel is
+# `release`, which moves on its own, so that bump lands on a morning
+# nobody chose. Repopulate here instead, the moment the move is noticed.
+MINOR_FILE="$LOG_DIR/julia-minor"
+SETUP_PACKAGES="$(cd "$(dirname "$0")/../julia" && pwd)/setup-packages.jl"
+MINOR="$($JULIA -e 'print(VERSION.major, ".", VERSION.minor)' 2>/dev/null)"
+LAST_MINOR="$(cat "$MINOR_FILE" 2>/dev/null)"
+
+if [ -z "$MINOR" ]; then
+  log "default env" "could not read the Julia version, skipping the check"
+elif [ "$MINOR" = "$LAST_MINOR" ]; then
+  log "default env" "@v$MINOR, unchanged"
+else
+  log "default env" "@v${LAST_MINOR:-?} -> @v$MINOR, repopulating"
+  if [ ! -f "$SETUP_PACKAGES" ]; then
+    log "default env" "setup-packages.jl not found at $SETUP_PACKAGES"
+  elif $JULIA "$SETUP_PACKAGES" >> "$LOG_FILE" 2>&1; then
+    # Stamped only on success, so a failed run tries again tomorrow
+    # rather than recording a move it did not finish.
+    printf '%s\n' "$MINOR" > "$MINOR_FILE"
+    log "default env" "repopulated"
+  else
+    log "default env" "setup-packages.jl failed, will retry next run"
+  fi
+fi
+
 # Precompile default environment (startup.jl packages)
 log "@v#.# (default env)" "precompiling..."
 $JULIA -e 'using Pkg; Pkg.precompile()' >> "$LOG_FILE" 2>&1
