@@ -113,6 +113,9 @@ fi
 # Stale REPL reaper, so it can be run by hand as `repl-gc`
 link "scripts/repl-gc.sh"       "$HOME/.local/bin/repl-gc"
 
+# Open files in the running nvim, for agents and by hand, as `open-in-nvim`
+link "scripts/open-in-nvim.sh"  "$HOME/.local/bin/open-in-nvim"
+
 # Claude Code (delegates to submodule's own link script)
 "$DOTFILES/claude/link.sh"
 
