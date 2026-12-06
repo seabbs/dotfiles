@@ -43,6 +43,23 @@ works() {
   command -v tuicr >/dev/null 2>&1 && tuicr --version >/dev/null 2>&1
 }
 
+# Build from source against the system's glibc. With Homebrew on PATH, the
+# build links Homebrew's libgit2, which needs a newer glibc than the system
+# one (archie: GLIBC_2.38 undefined). The system toolchain alone makes
+# libgit2-sys build its own copy. cargo and rustc may still be Homebrew's.
+cargo_install() {
+  local cargo rustc
+  cargo="$(command -v cargo)"
+  rustc="$(command -v rustc)"
+  if [[ "$(uname)" == "Darwin" ]]; then
+    "$cargo" install tuicr --locked "$@"
+  else
+    env -u PKG_CONFIG_PATH -u LIBRARY_PATH -u CPATH \
+      PATH="/usr/bin:/bin:$HOME/.cargo/bin" RUSTC="$rustc" \
+      "$cargo" install tuicr --locked "$@"
+  fi
+}
+
 if works && [ "$UPDATE" -eq 0 ]; then
   echo "tuicr already working: $(tuicr --version)"
   echo "Re-run with --update to upgrade to the latest release."
@@ -60,7 +77,7 @@ if [ "$UPDATE" -eq 1 ] && works; then
     brew upgrade tuicr || upgraded=0
   elif command -v cargo >/dev/null 2>&1; then
     # --force because cargo skips the install when the version is unchanged.
-    cargo install tuicr --locked --force || upgraded=0
+    cargo_install --force || upgraded=0
   else
     echo "  Neither brew nor cargo found; cannot update." >&2
     exit 1
@@ -106,7 +123,7 @@ if command -v rustup >/dev/null 2>&1; then
 fi
 
 brew uninstall tuicr 2>/dev/null || true
-cargo install tuicr --locked
+cargo_install
 
 if works; then
   echo "Done: $(tuicr --version)"
