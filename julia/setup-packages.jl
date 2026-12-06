@@ -1,5 +1,10 @@
 using Pkg
 
+# Install into the default environment whatever JULIA_PROJECT says:
+# shell/.zshrc sets it to `@.`, so run from inside a Julia project this
+# would otherwise add the REPL packages to that project.
+Pkg.activate()
+
 include("startup.jl")
 
 # Only tools used outside the REPL itself. Editor tooling is
