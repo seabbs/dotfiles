@@ -1,0 +1,15 @@
+{
+  "entries": [
+    { "path": "~/code/seabbs/skills/plugins/bot-automation/skills" },
+    { "path": "~/code/seabbs/skills/plugins/dev-workflow/skills" },
+    { "path": "~/code/seabbs/skills/plugins/github-ops/skills" },
+    { "path": "~/code/seabbs/skills/plugins/lang-julia/skills" },
+    { "path": "~/code/seabbs/skills/plugins/lang-r/skills" },
+    { "path": "~/code/seabbs/skills/plugins/lang-stan/skills" },
+    { "path": "~/code/seabbs/skills/plugins/org-management/skills" },
+    { "path": "~/code/seabbs/skills/plugins/pi/skills" },
+    { "path": "~/code/seabbs/skills/plugins/productivity/skills" },
+    { "path": "~/code/seabbs/skills/plugins/research-academic/skills" },
+    { "path": "~/.claude/skills" }
+  ]
+}

@@ -96,3 +96,9 @@ It now toggles Claude.
 That agent pane is a Claude you drive by hand.
 sidekick's keys talk to a Claude it starts itself, which is a different session in a different pane.
 To keep one Claude per project, leave the tmuxinator pane for a shell and start Claude with `<leader>aa` from nvim.
+
+## Using Antigravity (`agy`) instead of Claude
+
+`sidekick.nvim` also registers `agy` as a CLI tool.
+By default its keys target `$AGENT_CLI_DEV_TOOL` (falling back to `claude`), or whichever tool is currently attached in the project directory after picking one with `<leader>as`.
+Starting a session with `aproj`, setting `AGENT_CLI_DEV_TOOL=agy`, or switching via `<leader>as` routes `<leader>aa`, `<C-.>`, `<leader>at`, `<leader>ap`, and `<leader>ka` to `agy`, while `open-in-nvim` works identically in reverse.

@@ -69,16 +69,24 @@ link "bat/config"                "$HOME/.config/bat/config"
 link "gh/config.yml"             "$HOME/.config/gh/config.yml"
 link "gh/dash.yml"               "$HOME/.config/gh-dash/config.yml"
 
-# Gemini CLI
-link ".gemini/settings.json"     "$HOME/.gemini/settings.json"
-link ".gemini/GEMINI.md"         "$HOME/.gemini/GEMINI.md"
-link ".gemini/commands"          "$HOME/.gemini/commands"
-
-# Link skills library if it exists
-if [ -d "$HOME/code/seabbs/skills" ]; then
-  ln -sfn "$HOME/code/seabbs/skills" "$HOME/.gemini/skills"
-  echo "  $HOME/.gemini/skills -> $HOME/code/seabbs/skills"
-fi
+# Antigravity (agy) — tracked under antigravity/ in dotfiles and linked into
+# ~/.gemini/ where the agy binary discovers its global rules and config.
+# Skills are linked individually so ~/.gemini/config/skills can also hold
+# locally installed skills without nesting a directory symlink.
+link "antigravity/GEMINI.md"              "$HOME/.gemini/GEMINI.md"
+link "antigravity/config/hooks.json"      "$HOME/.gemini/config/hooks.json"
+link "antigravity/config/skills.json"     "$HOME/.gemini/config/skills.json"
+link "antigravity/config/mcp_config.json" "$HOME/.gemini/config/mcp_config.json"
+for skill_dir in "$DOTFILES"/antigravity/config/skills/*; do
+  [ -d "$skill_dir" ] || continue
+  skill_name="$(basename "$skill_dir")"
+  link "antigravity/config/skills/$skill_name" \
+    "$HOME/.gemini/config/skills/$skill_name"
+done
+for stale in "$HOME/.gemini/settings.json" "$HOME/.gemini/commands" \
+  "$HOME/.gemini/skills"; do
+  [ -L "$stale" ] && rm -f "$stale"
+done
 
 # Television (stock cable channels managed by tv update-channels)
 link "tv/config.toml"               "$HOME/.config/television/config.toml"

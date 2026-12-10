@@ -115,12 +115,85 @@ remote_cached() {
   fi
 }
 
+# Ask which AI CLI to start in a newly created session or worktree window.
+# Non-interactive callers (tests, background helpers) or SESSIONIZER_AGENT skip
+# the prompt and use ${SESSIONIZER_AGENT:-${AGENT_CLI_DEV_TOOL:-claude}}.
+pick_agent() {
+  if [[ -n "${SESSIONIZER_AGENT:-}" ]]; then
+    printf '%s' "$SESSIONIZER_AGENT"
+    return 0
+  fi
+  if [[ ! -t 0 || ! -t 2 ]]; then
+    printf '%s' "${AGENT_CLI_DEV_TOOL:-claude}"
+    return 0
+  fi
+  local def="${AGENT_CLI_DEV_TOOL:-claude}" other="agy"
+  [[ "$def" == "agy" ]] && other="claude"
+  printf '%s\n%s\n' "$def" "$other" | fzf --no-sort \
+    --border-label ' agent ' --prompt '  ' \
+    --header 'Start session with which agent?'
+}
+
+start_project_session() {
+  local sname="$1" sroot="$2" tool="${3:-}"
+  if [[ -z "$tool" ]]; then
+    tool="$(pick_agent)"
+    [[ -z "$tool" ]] && return 1
+  fi
+  AGENT_CLI_DEV_TOOL="$tool" tmuxinator start project "$sname" "$sroot" --no-attach
+}
+
+# Build "session<TAB>tags" map (e.g. "home\tC,A") from live local panes and
+# cached remote agent lists so [active:C] / [active:A] shows which agent runs
+# in each active session.
+session_agent_tags() {
+  local scope llbl h; scope="$(host_scope)"; llbl="$(local_label)"
+  {
+    if [[ "$scope" == "all" || "$scope" == "$llbl" || "$scope" == "home" ]]; then
+      tmux list-panes -a -F '#{session_name}|#{pane_current_command}' 2>/dev/null \
+        | awk -F'|' '
+            $2 == "agy" { print $1 "|A" }
+            $2 == "claude" || $2 ~ /^[0-9]+\.[0-9]+\.[0-9]+$/ { print $1 "|C" }
+            $2 == "pi" { print $1 "|P" }
+          '
+    fi
+    for h in $(remote_hubs); do
+      if [[ "$scope" == "all" || "$scope" == "$h" ]] &&
+        [[ -f "$CACHE_DIR/$h-agents-all" ]]; then
+        awk -F'\t' '
+          $1 !~ /stale/ {
+            tag = ""
+            if ($1 ~ /\[A\]/) tag = "A"
+            else if ($1 ~ /\[C\]/) tag = "C"
+            else if ($1 ~ /\[P\]/) tag = "P"
+            loc = $3
+            sub(/:.*/, "", loc)
+            gsub(/^ +| +$/, "", loc)
+            if (tag != "" && loc != "" && loc != "—") print loc "|" tag
+          }
+        ' "$CACHE_DIR/$h-agents-all"
+      fi
+    done
+  } | awk -F'|' '
+    NF == 2 && !seen[$1 ":" $2]++ {
+      tags[$1] = (tags[$1] ? tags[$1] "," $2 : $2)
+    }
+    END {
+      out = ""
+      for (s in tags) out = (out ? out ";" : "") s "=" tags[s]
+      printf "%s", out
+    }
+  '
+}
+
 # Active sessions merged across home + hub hosts, most-recently-active first
 # and deduped by name (the host is shown when picking a window in step 2).
 # Respects the current host scope.
 list_sessions() {
   local scope llbl h; scope="$(host_scope)"; llbl="$(local_label)"
   local fmt='#{session_activity}|#{session_name}|#{@hub}'
+  local tag_map
+  tag_map="$(session_agent_tags)"
   {
     # Local block first (current machine ranks first), each block by last
     # activity; dedup keeps the local copy; @hub gateway sessions excluded.
@@ -134,12 +207,20 @@ list_sessions() {
         remote_cached "$h" "sessions" "tmux list-sessions -F '$fmt'" \
           | awk -F'|' '$3!="1"' | sort -rn -t'|' -k1
     done
-  } | awk -F'|' 'NF && $2 && !seen[$2]++ {
+  } | awk -F'|' -v tmap="$tag_map" '
+      BEGIN {
+        n = split(tmap, rows, ";")
+        for (i = 1; i <= n; i++) {
+          if (split(rows[i], kv, "=") == 2) atag[kv[1]] = kv[2]
+        }
+      }
+      NF && $2 && !seen[$2]++ {
         # Org sessions are stored as org-<name> (to avoid colliding with a repo
         # session of the same name) but display as "[org] <name>" — the same
         # label and selection handler as the C-o org view, so the internal
         # prefix never leaks into the picker.
         if ($2 ~ /^org-/) print "[org] " substr($2, 5)
+        else if (atag[$2] != "") print "[active:" atag[$2] "] " $2
         else print "[active] " $2
       }'
 }
@@ -242,7 +323,8 @@ list_orgs() {
   for org_dir in "$CODE_DIR"/*/; do
     org=$(basename "$org_dir")
     [[ "$org" == "archive" ]] && continue
-    [[ -f "$org_dir/CLAUDE.md" ]] && echo "[org] $org"
+    [[ -f "$org_dir/CLAUDE.md" || -f "$org_dir/AGENTS.md" \
+       || -f "$org_dir/GEMINI.md" ]] && echo "[org] $org"
   done | sort
 }
 
@@ -377,8 +459,13 @@ ensure_hub_session() {
   # tmuxinator errors were previously swallowed, so a failed start left every
   # later window/feature step targeting a session that was never created.
   if ! ssh "$hub" "tmux has-session -t '=$sname' 2>/dev/null"; then
+    local tool="${5:-}"
+    if [[ -z "$tool" ]]; then
+      tool="$(pick_agent)"
+      [[ -z "$tool" ]] && return 1
+    fi
     err=$(ssh "$hub" \
-      "tmuxinator start project '$sname' \"$rdir\" --no-attach" 2>&1)
+      "AGENT_CLI_DEV_TOOL='$tool' tmuxinator start project '$sname' \"$rdir\" --no-attach" 2>&1)
     if ! ssh "$hub" "tmux has-session -t '=$sname' 2>/dev/null"; then
       slog "could not create session '$sname' on $hub: $err"
       return 1
@@ -423,12 +510,16 @@ create_hub_session() {
 # it (idempotent — reuses an existing worktree, so it just opens a window with
 # the nvim/ai/repl layout), then jump in. $1=hub $2=session $3=org/repo $4=branch.
 open_hub_worktree() {
-  local hub="$1" session="$2" rel="$3" branch="$4" slug
+  local hub="$1" session="$2" rel="$3" branch="$4" tool="${5:-}" slug
+  if [[ -z "$tool" ]]; then
+    tool="$(pick_agent)"
+    [[ -z "$tool" ]] && return 1
+  fi
   slug="$(gh_slug_for "$rel")"
-  ensure_hub_session "$hub" "$session" "~/code/$rel" "${slug:-$rel}" || return 1
+  ensure_hub_session "$hub" "$session" "~/code/$rel" "${slug:-$rel}" "$tool" || return 1
   ssh "$hub" \
     "tmux new-window -t '=$session' -n _launcher -c '~/code/$rel' \
-       \"zsh -ic 'feat $branch; exit'\"" \
+       \"AGENT_CLI_DEV_TOOL='$tool' zsh -ic 'feat $branch; exit'\"" \
     2>/dev/null || slog "feat '$branch' on $hub:$session failed"
   rm -f "$CACHE_DIR/$hub-windows-$session" 2>/dev/null
   jump_to_hub_session "$hub" "$session"
@@ -538,7 +629,7 @@ bring_home() {
   # drawn, so the window step does not go looking for this session on the hub.
   echo home > "$HOST_STATE"
   tmux has-session -t "=$session" 2>/dev/null \
-    || tmuxinator start project "$session" "$dest" --no-attach
+    || start_project_session "$session" "$dest" || return 1
   printf '%s' "$session"
 }
 
@@ -700,7 +791,7 @@ clone_and_open() {
         || { tmux display-message "clone failed: $full"; return 1; }
     fi
     tmux has-session -t "=$session" 2>/dev/null \
-      || tmuxinator start project "$session" "$dest" --no-attach
+      || start_project_session "$session" "$dest" || return 0
     tmux switch-client -t "=$session"
     pick_window "$session"
   else
@@ -731,27 +822,32 @@ open_local_pr() {
       || { tmux display-message "clone failed: $full"; return 1; }
   fi
   session=$(printf '%s' "$repo" | sed 's/[^a-zA-Z0-9_-]/_/g')
+  local tool
+  tool="$(pick_agent)"
+  [[ -z "$tool" ]] && return 0
   tmux has-session -t "=$session" 2>/dev/null \
-    || tmuxinator start project "$session" "$dest" --no-attach
+    || start_project_session "$session" "$dest" "$tool" || return 0
   tmux switch-client -t "=$session"
   # PRSESH_HOST=home: open_github_repo already asked which host to use, so the
   # prsesh in the launcher must not ask again.
   tmux new-window -t "=$session" -n _launcher -c "$dest" \
-    "PRSESH_HOST=home zsh -ic 'prsesh $full $num; exit'"
+    "PRSESH_HOST=home AGENT_CLI_DEV_TOOL='$tool' zsh -ic 'prsesh $full $num; exit'"
 }
 
 # Same, on a hub: clone the base repo on demand, then run prsesh in a launcher
 # window on the hub and jump into the repo session.
 open_hub_pr() {
-  local hub="$1" full="$2" num="$3" owner repo session
+  local hub="$1" full="$2" num="$3" owner repo session tool
+  tool="$(pick_agent)"
+  [[ -z "$tool" ]] && return 0
   owner="${full%%/*}"; repo="${full##*/}"
   session=$(printf '%s' "$repo" | sed 's/[^a-zA-Z0-9_-]/_/g')
-  ensure_hub_session "$hub" "$session" "~/code/$owner/$repo" "$full" || return 1
+  ensure_hub_session "$hub" "$session" "~/code/$owner/$repo" "$full" "$tool" || return 1
   # PRSESH_HOST=home: the host is already decided by the time we get here, and
   # without it the prsesh on the hub would prompt for a host of its own.
   ssh "$hub" \
     "tmux new-window -t '=$session' -n _launcher -c '~/code/$owner/$repo' \
-       \"PRSESH_HOST=home zsh -ic 'prsesh $full $num; exit'\"" \
+       \"PRSESH_HOST=home AGENT_CLI_DEV_TOOL='$tool' zsh -ic 'prsesh $full $num; exit'\"" \
     2>/dev/null || slog "prsesh $full #$num on $hub:$session failed"
   rm -f "$CACHE_DIR/$hub-windows-$session" 2>/dev/null
   jump_to_hub_session "$hub" "$session"
@@ -864,7 +960,7 @@ resolve_org_repo() {
 # session $1, rooted at $3. Mirrors the worktree-selection layout below; the
 # repl is auto-detected (Julia / R / shell).
 build_dev_window() {
-  local session="$1" name="$2" dir="$3" repl="zsh"
+  local session="$1" name="$2" dir="$3" tool="${4:-${AGENT_CLI_DEV_TOOL:-claude}}" repl="zsh"
   if [[ -f "$dir/Project.toml" ]]; then
     repl="julia --project=."
   elif [[ -f "$dir/DESCRIPTION" ]]; then
@@ -875,7 +971,7 @@ build_dev_window() {
   tmux send-keys "nvim" Enter
   tmux split-window -h -c "$dir"
   tmux select-pane -T "ai:$name"
-  tmux send-keys "${AGENT_CLI_DEV_TOOL:-claude}" Enter
+  tmux send-keys "$tool" Enter
   tmux split-window -v -c "$dir"
   tmux select-pane -T "repl"
   tmux send-keys "$repl" Enter
@@ -954,17 +1050,20 @@ pick_window() {
     local pane_path is_org=0
     pane_path=$(tmux display-message -t "=$session:1" \
       -p '#{pane_current_path}' 2>/dev/null)
-    [[ "$(dirname "$pane_path")" == "${CODE_DIR%/}" \
-       && -f "$pane_path/CLAUDE.md" ]] && is_org=1
+    [[ "$(dirname "$pane_path")" == "${CODE_DIR%/}" ]] && \
+      [[ -f "$pane_path/CLAUDE.md" || -f "$pane_path/AGENTS.md" \
+         || -f "$pane_path/GEMINI.md" ]] && is_org=1
 
-    # No match: ask what kind of window to create. An org session has no single
-    # repo, so offer "open repo" (drill into one of its repos) rather than
-    # "feature branch".
-    local menu
+    # No match: ask what kind of window (and which agent) to create. An org
+    # session has no single repo, so offer "open repo" rather than "feature branch".
+    local menu def_tool="${AGENT_CLI_DEV_TOOL:-claude}" alt_tool="agy"
+    [[ "$def_tool" == "agy" ]] && alt_tool="claude"
     if [[ $is_org -eq 1 ]]; then
-      menu=$'open repo\nbare terminal'
+      menu="$(printf 'open repo (%s)\nopen repo (%s)\nbare terminal' \
+        "$def_tool" "$alt_tool")"
     else
-      menu=$'feature branch\nbare terminal'
+      menu="$(printf 'feature branch (%s)\nfeature branch (%s)\nbare terminal' \
+        "$def_tool" "$alt_tool")"
     fi
     win_type=$(printf '%s' "$menu" \
       | fzf \
@@ -975,16 +1074,14 @@ pick_window() {
     )
 
     [[ -z "$win_type" ]] && return 0
+    local chosen_tool="$def_tool"
+    [[ "$win_type" == *"(claude)" ]] && chosen_tool="claude"
+    [[ "$win_type" == *"(agy)" ]] && chosen_tool="agy"
 
     # If the picker is filtered to a hub, create the window/feature THERE (in the
     # hub's copy of the session) and jump into it, rather than locally.
     hub="$(hub_scope)"
     if [[ -n "$hub" ]]; then
-      # The picker can be scoped to the hub (C-r) without the project step
-      # having created the session there, e.g. opening a repo that also exists
-      # locally, then C-r to the hub to branch. Ensure the session exists first,
-      # or the new-window below targets a missing session and silently no-ops
-      # (the reported "prefix f closes and does nothing" on a fresh hub repo).
       if ! ssh "$hub" "tmux has-session -t '=$session' 2>/dev/null"; then
         ensure_named_hub_session "$hub" "$session" || return 0
       fi
@@ -997,7 +1094,7 @@ pick_window() {
       else
         ssh "$hub" \
           "tmux new-window -t '=$session' -n _launcher -c '$root' \
-             \"zsh -ic 'feat $query; exit'\"" \
+             \"AGENT_CLI_DEV_TOOL='$chosen_tool' zsh -ic 'feat $query; exit'\"" \
           2>/dev/null || slog "feat '$query' on $hub:$session failed"
       fi
       rm -f "$CACHE_DIR/$hub-windows-$session" 2>/dev/null
@@ -1008,7 +1105,7 @@ pick_window() {
     project_root=$(get_project_root "$session")
     tmux switch-client -t "=$session"
 
-    if [[ "$win_type" == "open repo" ]]; then
+    if [[ "$win_type" == "open repo"* ]]; then
       # Org session: open one of its repos (resolved from the typed query) as a
       # window with the standard dev layout, reusing an existing one if present.
       local repo_dir repo_name existing_repo_win
@@ -1029,7 +1126,7 @@ pick_window() {
         if [[ -n "$existing_repo_win" ]]; then
           tmux select-window -t "=$session:$existing_repo_win"
         else
-          build_dev_window "$session" "$repo_name" "$repo_dir"
+          build_dev_window "$session" "$repo_name" "$repo_dir" "$chosen_tool"
         fi
       fi
     elif [[ "$win_type" == "bare terminal" ]]; then
@@ -1044,7 +1141,7 @@ pick_window() {
       # this runner window is just a launcher.
       tmux new-window -t "=$session" \
         -n "_launcher" -c "$project_root" \
-        "zsh -ic 'feat $query; exit'"
+        "AGENT_CLI_DEV_TOOL='$chosen_tool' zsh -ic 'feat $query; exit'"
     fi
   fi
 }
@@ -1214,15 +1311,15 @@ if [[ -z "$selected" && -n "$query" ]]; then
     exit 0
   fi
   if ! tmux has-session -t "=$session" 2>/dev/null; then
-    tmuxinator start project "$session" "$HOME" --no-attach
+    start_project_session "$session" "$HOME" || exit 0
   fi
   tmux switch-client -t "=$session"
   exit 0
 fi
 
 # Resolve session name
-if [[ "$selected" == "[active] "* ]]; then
-  session="${selected#\[active\] }"
+if [[ "$selected" == "[active"*"] "* ]]; then
+  session="${selected#*] }"
 
 elif [[ "$selected" == "[dir] "* ]]; then
   session="${selected#\[dir\] }"
@@ -1246,8 +1343,7 @@ elif [[ "$selected" == "[dir] "* ]]; then
     exit 0
   fi
   if ! tmux has-session -t "=$session" 2>/dev/null; then
-    tmuxinator start project \
-      "$session" "$project_root" --no-attach
+    start_project_session "$session" "$project_root" || exit 0
   fi
 
 elif [[ "$selected" == "[org] "* ]]; then
@@ -1281,8 +1377,7 @@ elif [[ "$selected" == "[org] "* ]]; then
       fi
     fi
     [[ -d "$project_root" ]] || exit 0
-    tmuxinator start project \
-      "$session" "$project_root" --no-attach
+    start_project_session "$session" "$project_root" || exit 0
   fi
 
 elif [[ "$selected" == *" :: "* ]]; then
@@ -1309,12 +1404,6 @@ elif [[ "$selected" == *" :: "* ]]; then
     exit 0
   fi
 
-  # Ensure tmux session exists for the repo
-  if ! tmux has-session -t "=$session" 2>/dev/null; then
-    tmuxinator start project \
-      "$session" "$project_root" --no-attach
-  fi
-
   # Check if window for this branch already exists
   existing_win=$(
     tmux list-windows -t "=$session" \
@@ -1330,25 +1419,12 @@ elif [[ "$selected" == *" :: "* ]]; then
     tmux switch-client -t "=$session"
     tmux select-window -t "=$session:$win_index"
   else
-    # Create window with feat layout at worktree path
-    repl="zsh"
-    if [[ -f "$worktree_path/Project.toml" ]]; then
-      repl="julia --project=."
-    elif [[ -f "$worktree_path/DESCRIPTION" ]]; then
-      repl="R"
+    wt_tool="$(pick_agent)"
+    [[ -z "$wt_tool" ]] && exit 0
+    if ! tmux has-session -t "=$session" 2>/dev/null; then
+      start_project_session "$session" "$project_root" "$wt_tool" || exit 0
     fi
-
-    tmux new-window -t "=$session" -n "$branch" \
-      -c "$worktree_path"
-    tmux select-pane -T "nvim"
-    tmux send-keys "nvim" Enter
-    tmux split-window -h -c "$worktree_path"
-    tmux select-pane -T "ai:$branch"
-    tmux send-keys "${AGENT_CLI_DEV_TOOL:-claude}" Enter
-    tmux split-window -v -c "$worktree_path"
-    tmux select-pane -T "repl"
-    tmux send-keys "$repl" Enter
-    tmux select-pane -t 0
+    build_dev_window "$session" "$branch" "$worktree_path" "$wt_tool"
     tmux switch-client -t "=$session"
   fi
   exit 0
@@ -1372,11 +1448,6 @@ else
   dbg "project selected=$selected session=$session scope=$(host_scope) hub=$hub"
 
   if [[ -n "$hub" ]]; then
-    # Create/clone the session on the hub (no jump), then refresh its window
-    # cache so the window step lists it right away. pick_window (scoped to the
-    # hub) then opens a window or creates a feature branch ON the hub. Bail with
-    # a visible message if the hub session could not be created, rather than
-    # letting the window step target a missing session and silently no-op.
     slug="$(gh_slug_for "$selected")"
     ensure_hub_session "$hub" "$session" "~/code/$selected" \
       "${slug:-$selected}" || exit 0
@@ -1384,8 +1455,7 @@ else
       "tmux list-windows -t '=$session' -F '#{window_activity} #{window_index}:#{window_name}'" \
       >"$CACHE_DIR/$hub-windows-$session" 2>/dev/null
   elif ! tmux has-session -t "=$session" 2>/dev/null; then
-    tmuxinator start project \
-      "$session" "$project_root" --no-attach
+    start_project_session "$session" "$project_root" || exit 0
   fi
 fi
 

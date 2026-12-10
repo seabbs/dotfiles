@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "qmd": {
+      "command": "qmd",
+      "args": ["mcp"]
+    },
+    "julia-repl": {
+      "command": "julia",
+      "args": [
+        "--project=@AgentREPL",
+        "-e",
+        "using AgentREPL; AgentREPL.start_server(project_dir = get(ENV, \"JULIA_REPL_PROJECT\", \".\"))"
+      ],
+      "env": {
+        "JULIA_REPL_PROJECT": ".",
+        "JULIA_REPL_HIGHLIGHT": "false",
+        "JULIA_REPL_OUTPUT_FORMAT": "plain"
+      }
+    }
+  }
+}
