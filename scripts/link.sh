@@ -69,10 +69,13 @@ link "bat/config"                "$HOME/.config/bat/config"
 link "gh/config.yml"             "$HOME/.config/gh/config.yml"
 link "gh/dash.yml"               "$HOME/.config/gh-dash/config.yml"
 
-# Gemini CLI
-link ".gemini/settings.json"     "$HOME/.gemini/settings.json"
-link ".gemini/GEMINI.md"         "$HOME/.gemini/GEMINI.md"
-link ".gemini/commands"          "$HOME/.gemini/commands"
+# Gemini CLI and Antigravity (agy)
+link ".gemini/settings.json"          "$HOME/.gemini/settings.json"
+link ".gemini/GEMINI.md"              "$HOME/.gemini/GEMINI.md"
+link ".gemini/config/hooks.json"      "$HOME/.gemini/config/hooks.json"
+link ".gemini/config/skills.json"     "$HOME/.gemini/config/skills.json"
+link ".gemini/config/mcp_config.json" "$HOME/.gemini/config/mcp_config.json"
+link ".gemini/config/skills"          "$HOME/.gemini/config/skills"
 
 # Link skills library if it exists
 if [ -d "$HOME/code/seabbs/skills" ]; then

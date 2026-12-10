@@ -96,6 +96,7 @@ alias ai='${AGENT_CLI_PRIMARY_TOOL}'
 alias ai-auto='${AGENT_CLI_PRIMARY_TOOL} --permission-mode auto'
 alias cai='claude'
 alias gai='gemini'
+alias aai='agy'
 
 # General model aliases
 alias haiku='${AGENT_CLI_PRIMARY_TOOL} --model haiku'
@@ -153,6 +154,28 @@ gagent() {
 # Usage: gagent-feat <branch-name> [base-branch]
 gagent-feat() {
   AGENT_CLI_DEV_TOOL="gemini" agent-feat "$@"
+}
+
+# =============================================================================
+# Antigravity (agy) specific functions
+# =============================================================================
+
+# Start an agy project session with tmuxinator
+# Usage: aproj <project-name> [branch]
+aproj() {
+  AGENT_CLI_DEV_TOOL="agy" proj "$@"
+}
+
+# Start an agy agent session
+# Usage: aagent [project] [worktree]
+aagent() {
+  AGENT_CLI_DEV_TOOL="agy" agent "$@"
+}
+
+# Create a new worktree window for agy agent session
+# Usage: aagent-feat <branch-name> [base-branch]
+aagent-feat() {
+  AGENT_CLI_DEV_TOOL="agy" agent-feat "$@"
 }
 
 # =============================================================================
