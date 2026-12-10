@@ -101,8 +101,9 @@ if command -v brew >/dev/null 2>&1 && brew list task >/dev/null 2>&1; then
   fi
 fi
 
-# launchd agents (macOS)
+# macOS-specific config (ImageMagick SVG font map and launchd agents)
 if [ "$(uname -s)" = "Darwin" ]; then
+  link "mac/ImageMagick-type.xml" "$HOME/.config/ImageMagick/type.xml"
   for plist in "$DOTFILES"/launchd/*.plist; do
     [ -f "$plist" ] || continue
     link "launchd/$(basename "$plist")" \
