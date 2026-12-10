@@ -106,34 +106,23 @@ SESSIONS="$ROOT/scripts/agent-sessions.sh"
 out="$(printf '%s' \
   '{"conversationId":"conv-42","workspacePaths":["'"$WORK/myproj"'"],"hookEventName":"SessionStart"}' |
   HOME="$FAKE_HOME" TMUX_PANE="%7" bash "$TRACK" agy SessionStart 2>&1)"
-sf="$FAKE_HOME/.agent/session-monitor/conv-42.json"
+sf="$FAKE_HOME/.agent/session-monitor/agy-pane-7.json"
 if [ "$out" = "{}" ] && [ -f "$sf" ] &&
   [ "$(jq -r '.state + ":" + .agent + ":" + .project' "$sf")" = "running:agy:myproj" ]; then
-  pass "agent-session-track records running agy session, workspacePaths fallback, and {}"
+  pass "agent-session-track keys agy by tmux pane, falls back to workspacePaths, and emits {}"
 else
   bad "agent-session-track SessionStart: out='$out' file=$(cat "$sf" 2>/dev/null)"
 fi
 
 out_sub="$(printf '%s' \
-  '{"conversationId":"sub-99","parentConversationId":"conv-42","cwd":"'"$WORK/myproj"'","hookEventName":"SessionStart"}' |
+  '{"conversationId":"sub-99","cwd":"'"$WORK/myproj"'","hookEventName":"SessionStart"}' |
   HOME="$FAKE_HOME" TMUX_PANE="%7" bash "$TRACK" agy SessionStart 2>&1)"
-if [ "$out_sub" = "{}" ] &&
-  [ ! -f "$FAKE_HOME/.agent/session-monitor/sub-99.json" ]; then
-  pass "agent-session-track ignores subagent conversations with parentConversationId"
+agy_count="$(find "$FAKE_HOME/.agent/session-monitor" -name '*.json' | wc -l | tr -d ' ')"
+if [ "$out_sub" = "{}" ] && [ "$agy_count" = "1" ] && [ -f "$sf" ]; then
+  pass "agent-session-track keeps a single pane-keyed file across subagents without parentConversationId"
 else
-  bad "subagent created status file or bad stdout: out='$out_sub'"
+  bad "subagent created duplicate status files: count=$agy_count out='$out_sub'"
 fi
-
-out_next="$(printf '%s' \
-  '{"conversationId":"conv-43","cwd":"'"$WORK/myproj"'","hookEventName":"SessionStart"}' |
-  HOME="$FAKE_HOME" TMUX_PANE="%7" bash "$TRACK" agy SessionStart 2>&1)"
-sf2="$FAKE_HOME/.agent/session-monitor/conv-43.json"
-if [ "$out_next" = "{}" ] && [ -f "$sf2" ] && [ ! -f "$sf" ]; then
-  pass "agent-session-track replaces previous agy conversation on same tmux pane"
-else
-  bad "same-pane replacement failed: old=$(ls "$sf" 2>/dev/null) new=$(ls "$sf2" 2>/dev/null)"
-fi
-sf="$sf2"
 
 out_inv="$(printf '%s' \
   '{"conversationId":"conv-43","invocationNum":2,"hookEventName":"PreInvocation"}' |
@@ -152,10 +141,37 @@ else
   bad "agent-session-track Stop: out='$out_stop'"
 fi
 
+# Add a running Claude session + an ancient standalone running ghost to test split status & filtering
+now_ts="$(date +%s)"
+old_ts=$(( now_ts - 50000 ))
+jq -n --argjson u "$now_ts" \
+  '{state:"running",cwd:"/tmp/cproj",project:"cproj",tmux_pane:"",tmux_session:"cproj",tmux_window:"1",tmux_window_name:"main",agent:"claude",updated:$u}' \
+  > "$FAKE_HOME/.agent/session-monitor/claude-live.json"
+jq -n --argjson u "$old_ts" \
+  '{state:"running",cwd:"/tmp/ghost",project:"ghost",tmux_pane:"",tmux_session:"",tmux_window:"",tmux_window_name:"",agent:"claude",updated:$u}' \
+  > "$FAKE_HOME/.agent/session-monitor/claude-ghost.json"
+
 list_out="$(HOME="$FAKE_HOME" TMUX="" HUB_HOSTS="" bash "$SESSIONS" --list 2>&1)"
 printf '%s' "$list_out" | grep -q '\[A\]' &&
   pass "agent-sessions labels agy sessions as [A]" ||
   bad "agent-sessions label: '$list_out'"
+
+only_agy="$(HOME="$FAKE_HOME" TMUX="" HUB_HOSTS="" bash "$SESSIONS" --list "" agy 2>&1)"
+if printf '%s' "$only_agy" | grep -q '\[A\]' &&
+  ! printf '%s' "$only_agy" | grep -q '\[C\]'; then
+  pass "agent-sessions filters by agent type (agy vs claude)"
+else
+  bad "agent-sessions agent filter: '$only_agy'"
+fi
+
+status_out="$(HOME="$FAKE_HOME" TMUX="" HUB_HOSTS="" bash "$SESSIONS" --status 2>&1)"
+if printf '%s' "$status_out" | grep -q 'C#\[default\]' &&
+  printf '%s' "$status_out" | grep -q 'A#\[default\]' &&
+  printf '%s' "$status_out" | grep -q '●1'; then
+  pass "agent-sessions --status splits C and A counts and drops ancient standalone ghosts"
+else
+  bad "agent-sessions --status output: '$status_out'"
+fi
 
 # -------------------------------------------------------- 3. pre-tool guard
 
@@ -269,6 +285,16 @@ if grep -q 'AGENT_CLI_DEV_TOOL' "$ROOT/tmux/tmux.conf" &&
   pass "tmux propagates AGENT_CLI_DEV_TOOL for prefix+f and prefix+A"
 else
   bad "tmux missing AGENT_CLI_DEV_TOOL propagation"
+fi
+
+SESSIONIZER="$ROOT/scripts/sessionizer.sh"
+if grep -q 'feature branch (claude)' "$SESSIONIZER" &&
+  grep -q 'feature branch (agy)' "$SESSIONIZER" &&
+  grep -q 'pick_agent' "$SESSIONIZER" &&
+  grep -q 'active:' "$SESSIONIZER"; then
+  pass "sessionizer.sh offers claude/agy feature & session choice and tags active sessions by agent"
+else
+  bad "sessionizer.sh missing claude/agy choice or active agent tags"
 fi
 
 echo
