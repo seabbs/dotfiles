@@ -75,6 +75,10 @@ else
   bad "mcp_config.json missing qmd or julia-repl"
 fi
 
+[ ! -f "$ROOT/.gemini/settings.json" ] &&
+  pass "obsolete Gemini CLI .gemini/settings.json removed" ||
+  bad ".gemini/settings.json still exists"
+
 GEMINI_MD="$ROOT/.gemini/GEMINI.md"
 if [ -f "$GEMINI_MD" ] &&
   grep -q "## jj (Jujutsu) + tuicr" "$GEMINI_MD" &&
@@ -96,26 +100,47 @@ TRACK="$ROOT/scripts/agent-session-track.sh"
 SESSIONS="$ROOT/scripts/agent-sessions.sh"
 
 out="$(printf '%s' \
-  '{"conversationId":"conv-42","cwd":"'"$WORK/myproj"'","hookEventName":"SessionStart"}' |
-  HOME="$FAKE_HOME" TMUX_PANE="" bash "$TRACK" agy SessionStart 2>&1)"
+  '{"conversationId":"conv-42","workspacePaths":["'"$WORK/myproj"'"],"hookEventName":"SessionStart"}' |
+  HOME="$FAKE_HOME" TMUX_PANE="%7" bash "$TRACK" agy SessionStart 2>&1)"
 sf="$FAKE_HOME/.agent/session-monitor/conv-42.json"
 if [ "$out" = "{}" ] && [ -f "$sf" ] &&
-  [ "$(jq -r '.state + ":" + .agent' "$sf")" = "running:agy" ]; then
-  pass "agent-session-track records running agy session and emits {}"
+  [ "$(jq -r '.state + ":" + .agent + ":" + .project' "$sf")" = "running:agy:myproj" ]; then
+  pass "agent-session-track records running agy session, workspacePaths fallback, and {}"
 else
   bad "agent-session-track SessionStart: out='$out' file=$(cat "$sf" 2>/dev/null)"
 fi
 
+out_sub="$(printf '%s' \
+  '{"conversationId":"sub-99","parentConversationId":"conv-42","cwd":"'"$WORK/myproj"'","hookEventName":"SessionStart"}' |
+  HOME="$FAKE_HOME" TMUX_PANE="%7" bash "$TRACK" agy SessionStart 2>&1)"
+if [ "$out_sub" = "{}" ] &&
+  [ ! -f "$FAKE_HOME/.agent/session-monitor/sub-99.json" ]; then
+  pass "agent-session-track ignores subagent conversations with parentConversationId"
+else
+  bad "subagent created status file or bad stdout: out='$out_sub'"
+fi
+
+out_next="$(printf '%s' \
+  '{"conversationId":"conv-43","cwd":"'"$WORK/myproj"'","hookEventName":"SessionStart"}' |
+  HOME="$FAKE_HOME" TMUX_PANE="%7" bash "$TRACK" agy SessionStart 2>&1)"
+sf2="$FAKE_HOME/.agent/session-monitor/conv-43.json"
+if [ "$out_next" = "{}" ] && [ -f "$sf2" ] && [ ! -f "$sf" ]; then
+  pass "agent-session-track replaces previous agy conversation on same tmux pane"
+else
+  bad "same-pane replacement failed: old=$(ls "$sf" 2>/dev/null) new=$(ls "$sf2" 2>/dev/null)"
+fi
+sf="$sf2"
+
 out_inv="$(printf '%s' \
-  '{"conversationId":"conv-42","invocationNum":2,"hookEventName":"PreInvocation"}' |
-  HOME="$FAKE_HOME" TMUX_PANE="" bash "$TRACK" agy PreInvocation 2>&1)"
+  '{"conversationId":"conv-43","invocationNum":2,"hookEventName":"PreInvocation"}' |
+  HOME="$FAKE_HOME" TMUX_PANE="%7" bash "$TRACK" agy PreInvocation 2>&1)"
 [ "$out_inv" = "{}" ] &&
   pass "agent-session-track fast-paths follow-up PreInvocation with {}" ||
   bad "PreInvocation stdout: '$out_inv'"
 
 out_stop="$(printf '%s' \
-  '{"conversationId":"conv-42","cwd":"'"$WORK/myproj"'","hookEventName":"Stop"}' |
-  HOME="$FAKE_HOME" TMUX_PANE="" bash "$TRACK" agy Stop 2>&1)"
+  '{"conversationId":"conv-43","cwd":"'"$WORK/myproj"'","hookEventName":"Stop"}' |
+  HOME="$FAKE_HOME" TMUX_PANE="%7" bash "$TRACK" agy Stop 2>&1)"
 if [ "$out_stop" = "{}" ] &&
   [ "$(jq -r '.state' "$sf" 2>/dev/null)" = "waiting" ]; then
   pass "agent-session-track marks Stop as waiting and emits {}"
@@ -123,7 +148,7 @@ else
   bad "agent-session-track Stop: out='$out_stop'"
 fi
 
-list_out="$(HOME="$FAKE_HOME" HUB_HOSTS="" bash "$SESSIONS" --list 2>&1)"
+list_out="$(HOME="$FAKE_HOME" TMUX="" HUB_HOSTS="" bash "$SESSIONS" --list 2>&1)"
 printf '%s' "$list_out" | grep -q '\[A\]' &&
   pass "agent-sessions labels agy sessions as [A]" ||
   bad "agent-sessions label: '$list_out'"
@@ -207,19 +232,40 @@ LINK_SH="$ROOT/scripts/link.sh"
 if grep -q '\.gemini/config/hooks\.json' "$LINK_SH" &&
   grep -q '\.gemini/config/skills\.json' "$LINK_SH" &&
   grep -q '\.gemini/config/mcp_config\.json' "$LINK_SH" &&
-  grep -q '\.gemini/config/skills' "$LINK_SH" &&
-  ! grep -q '\.gemini/commands' "$LINK_SH"; then
-  pass "link.sh wires ~/.gemini/config files without dangling .gemini/commands"
+  grep -q '\.gemini/config/skills/' "$LINK_SH" &&
+  ! grep -q 'link "\.gemini/config/skills"' "$LINK_SH" &&
+  ! grep -q 'link "\.gemini/settings\.json"' "$LINK_SH" &&
+  ! grep -q 'link "\.gemini/commands"' "$LINK_SH"; then
+  pass "link.sh links ~/.gemini/config files and per-skill dirs without obsolete Gemini CLI links"
 else
-  bad "link.sh missing Antigravity config links"
+  bad "link.sh missing per-skill links or still linking obsolete Gemini CLI files"
 fi
 
 ALIASES="$ROOT/shell/ai-cli-aliases.zsh"
 if zsh -n "$ALIASES" 2>/dev/null &&
-  zsh -c "source '$ALIASES'; alias aai >/dev/null && typeset -f aproj aagent aagent-feat >/dev/null" 2>/dev/null; then
-  pass "ai-cli-aliases.zsh defines valid aai, aproj, aagent, and aagent-feat"
+  zsh -c "source '$ALIASES'; alias aai >/dev/null && ! alias gai >/dev/null 2>&1 && typeset -f aproj aagent aagent-feat >/dev/null && ! typeset -f gproj >/dev/null 2>&1 && printenv AGENT_CLI_DEV_TOOL >/dev/null" 2>/dev/null; then
+  pass "ai-cli-aliases.zsh defines exported agy helpers and retires legacy gemini aliases"
 else
-  bad "ai-cli-aliases.zsh missing agy helpers or failed zsh syntax check"
+  bad "ai-cli-aliases.zsh missing exported agy helpers or still defines legacy gemini aliases"
+fi
+
+SIDEKICK="$ROOT/nvim/lua/plugins/sidekick.lua"
+TODO_ISSUE="$ROOT/nvim/lua/util/todo-issue.lua"
+if grep -q 'cmd = { "agy" }' "$SIDEKICK" &&
+  grep -q 'AGENT_CLI_DEV_TOOL' "$SIDEKICK" &&
+  ! grep -q 'name = "claude"' "$SIDEKICK" &&
+  grep -q 'sidekick\.cli' "$TODO_ISSUE" &&
+  ! grep -q 'require, "claudecode"' "$TODO_ISSUE"; then
+  pass "Neovim sidekick.lua and todo-issue.lua support agy and active tool selection"
+else
+  bad "Neovim sidekick.lua or todo-issue.lua still hardcoded to claudecode/claude"
+fi
+
+if grep -q 'AGENT_CLI_DEV_TOOL' "$ROOT/tmux/tmux.conf" &&
+  grep -q 'AGENT_CLI_DEV_TOOL' "$ROOT/tmux/tmux.reset.conf"; then
+  pass "tmux propagates AGENT_CLI_DEV_TOOL for prefix+f and prefix+A"
+else
+  bad "tmux missing AGENT_CLI_DEV_TOOL propagation"
 fi
 
 echo
