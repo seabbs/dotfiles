@@ -15,9 +15,11 @@ STATUS_DIR="$HOME/.agent/session-monitor"
 # Remote hub hosts to span (space-separated ssh aliases), overridable via env.
 HUB_HOSTS="${HUB_HOSTS:-archie}"
 HOST_STATE="$HOME/.cache/agent-host"
+AGENT_STATE="$HOME/.cache/agent-tool"
 mkdir -p "$HOME/.cache" 2>/dev/null
 RA='~/code/seabbs/dotfiles/scripts/agent-sessions.sh'
 host_scope() { cat "$HOST_STATE" 2>/dev/null || echo all; }
+agent_scope() { cat "$AGENT_STATE" 2>/dev/null || echo all; }
 SELF_HOST="$(hostname -s)"
 self_host() { printf '%s' "$SELF_HOST"; }
 # Cache a remote command's output (instant), refresh in background. See
@@ -59,16 +61,40 @@ flag_hub() {
 
 # Agents merged across home + hub hosts, tagged [home]/[hub], scope-aware.
 list_hosts() {
-  local filter="${1:-}" scope h; scope="$(host_scope)"
-  if [ "$scope" = "all" ] || [ "$scope" = "home" ]; then
-    list_sessions "$filter" | sed 's/^/[home] /'
-  fi
-  for h in $(remote_hubs); do
-    if [ "$scope" = "all" ] || [ "$scope" = "$h" ]; then
-      remote_cached "$h" "agents-${filter:-all}" "$RA --list $filter" \
-        | sed "s/^/[$h] /"
+  local filter="${1:-}" tool="${2:-$(agent_scope)}" scope h
+  scope="$(host_scope)"
+  local badge=""
+  case "$tool" in
+    claude) badge='\[C\]' ;;
+    agy)    badge='\[A\]' ;;
+    pi)     badge='\[P\]' ;;
+  esac
+  {
+    if [ "$scope" = "all" ] || [ "$scope" = "home" ]; then
+      list_sessions "$filter" "$tool" | sed 's/^/[home] /'
     fi
-  done
+    for h in $(remote_hubs); do
+      if [ "$scope" = "all" ] || [ "$scope" = "$h" ]; then
+        remote_cached "$h" "agents-${filter:-all}" "$RA --list $filter" \
+          | sed "s/^/[$h] /"
+      fi
+    done
+  } | if [ -n "$badge" ]; then grep -E "$badge" || true; else cat; fi
+}
+
+# Return 0 when a pane is missing or has exited back to an idle shell.
+pane_is_dead_or_shell() {
+  local pane_id="$1" panes="$2" age="${3:-999}" line cmd
+  [ -z "$pane_id" ] || [ -z "$panes" ] && return 1
+  line=$(printf '%s\n' "$panes" | awk -F'|' -v p="$pane_id" '$1==p {print; exit}')
+  [ -z "$line" ] && return 0
+  cmd="${line#*|}"
+  case "$cmd" in
+    zsh|-zsh|bash|-bash|fish|-fish)
+      [ "$age" -gt 60 ] && return 0
+      ;;
+  esac
+  return 1
 }
 
 clean_stale() {
@@ -76,28 +102,31 @@ clean_stale() {
   local files
   files=("$STATUS_DIR"/*.json)
   [ -f "${files[0]}" ] || return 0
-  local panes
-  panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)
-  while IFS=$'\t' read -r filepath pane; do
+  local panes now
+  now=$(date +%s)
+  panes=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
+  [ -z "$panes" ] && return 0
+  while IFS=$'\x1f' read -r filepath pane updated; do
     [ -z "$pane" ] && continue
-    if ! printf '%s\n' "$panes" \
-        | grep -qF "$pane"; then
+    local age=$(( now - ${updated:-0} ))
+    if pane_is_dead_or_shell "$pane" "$panes" "$age"; then
       rm -f "$filepath"
     fi
   done < <(
-    jq -r '[input_filename, .tmux_pane // ""] | @tsv' "${files[@]}"
+    jq -r '[input_filename, (.tmux_pane // ""), (.updated | tostring)] | join("\u001f")' \
+      "${files[@]}"
   )
 }
 
 list_sessions() {
-  local filter="${1:-}"
+  local filter="${1:-}" tool_filter="${2:-all}"
   [ -d "$STATUS_DIR" ] || return 0
   local files
   files=("$STATUS_DIR"/*.json)
   [ -f "${files[0]}" ] || return 0
   local now panes
   now=$(date +%s)
-  panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)
+  panes=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
 
   # Single jq call reads every session file in one fork. Use unit separator
   # (\u001f) rather than @tsv: bash collapses consecutive whitespace IFS
@@ -107,19 +136,21 @@ list_sessions() {
           (.tmux_pane // ""), (.agent // "claude")] | join("\u001f")' \
     "${files[@]}" |
   while IFS=$'\x1f' read -r filepath state project ts tw updated pane_id agent; do
+    if [ -n "$tool_filter" ] && [ "$tool_filter" != "all" ] &&
+      [ "$agent" != "$tool_filter" ]; then
+      continue
+    fi
     local sid age age_str
     sid=$(basename "$filepath" .json)
     age=$(( now - updated ))
 
-    # Stale detection: pane gone or idle/waiting over 24h
-    if [ -n "$pane_id" ] && [ -n "$panes" ]; then
-      if ! printf '%s\n' "$panes" \
-          | grep -qF "$pane_id"; then
-        state="stale"
-      fi
-    fi
-    if [ "$age" -gt 86400 ] \
-        && [ "$state" != "running" ]; then
+    # Stale detection: pane gone, exited to bare shell, standalone running >4h,
+    # or idle/waiting >24h.
+    if pane_is_dead_or_shell "$pane_id" "$panes" "$age"; then
+      state="stale"
+    elif [ -z "$pane_id" ] && [ "$state" = "running" ] && [ "$age" -gt 14400 ]; then
+      state="stale"
+    elif [ "$age" -gt 86400 ] && [ "$state" != "running" ]; then
       state="stale"
     fi
 
@@ -217,6 +248,18 @@ switch_to() {
   tmux select-pane -t "$pane"
 }
 
+_fmt_agent_status() {
+  local tag="$1" colour="$2" perm="$3" run="$4" wait="$5" idle="$6"
+  local tot=$(( perm + run + wait + idle ))
+  [ "$tot" -eq 0 ] && return 0
+  local seg="#[fg=${colour},bold]${tag}#[default]"
+  [ "$perm" -gt 0 ] && seg="${seg} #[fg=#f7768e,bold]▲${perm}"
+  [ "$run" -gt 0 ]  && seg="${seg} #[fg=#9ece6a]●${run}"
+  [ "$wait" -gt 0 ] && seg="${seg} #[fg=#a9b1d6]◐${wait}"
+  [ "$idle" -gt 0 ] && seg="${seg} #[fg=#565f89]○${idle}"
+  printf '%s#[default]' "$seg"
+}
+
 status_bar() {
   [ -d "$STATUS_DIR" ] || return 0
   local files
@@ -224,45 +267,49 @@ status_bar() {
   [ -f "${files[0]}" ] || return 0
   local now panes
   now=$(date +%s)
-  panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)
-  local total=0 running=0 permission=0 waiting=0 idle=0
-  while IFS=$'\t' read -r state updated pane_id; do
-    local age=$(( now - updated ))
-    # Skip stale: pane gone or stale over 24h
-    if [ -n "$pane_id" ] && [ -n "$panes" ]; then
-      printf '%s\n' "$panes" \
-        | grep -qF "$pane_id" || continue
-    fi
-    [ "$age" -gt 86400 ] \
-      && [ "$state" != "running" ] && continue
-    total=$(( total + 1 ))
-    case "$state" in
-      running)    running=$(( running + 1 )) ;;
-      permission) permission=$(( permission + 1 )) ;;
-      waiting)    waiting=$(( waiting + 1 )) ;;
-      idle)       idle=$(( idle + 1 )) ;;
-    esac
-  done < <(jq -r '[.state, .updated, .tmux_pane // ""] | @tsv' "${files[@]}")
-  [ "$total" -eq 0 ] && return 0
+  panes=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
 
-  # Build segments
-  local parts=""
-  if [ "$permission" -gt 0 ]; then
-    parts="#[fg=#f7768e,bold]▲${permission}"
-  fi
-  if [ "$running" -gt 0 ]; then
-    [ -n "$parts" ] && parts="$parts "
-    parts="${parts}#[fg=#9ece6a]●${running}"
-  fi
-  if [ "$waiting" -gt 0 ]; then
-    [ -n "$parts" ] && parts="$parts "
-    parts="${parts}#[fg=#a9b1d6]◐${waiting}"
-  fi
-  if [ "$idle" -gt 0 ]; then
-    [ -n "$parts" ] && parts="$parts "
-    parts="${parts}#[fg=#565f89]○${idle}"
-  fi
-  printf "%s#[default]" "$parts"
+  local c_perm=0 c_run=0 c_wait=0 c_idle=0
+  local a_perm=0 a_run=0 a_wait=0 a_idle=0
+  local p_perm=0 p_run=0 p_wait=0 p_idle=0
+
+  while IFS=$'\x1f' read -r state updated pane_id agent; do
+    local age=$(( now - updated ))
+    if pane_is_dead_or_shell "$pane_id" "$panes" "$age"; then
+      continue
+    fi
+    [ -z "$pane_id" ] && [ "$state" = "running" ] && [ "$age" -gt 14400 ] && continue
+    [ "$age" -gt 86400 ] && [ "$state" != "running" ] && continue
+
+    case "${agent}:${state}" in
+      agy:permission) a_perm=$(( a_perm + 1 )) ;;
+      agy:running)    a_run=$(( a_run + 1 )) ;;
+      agy:waiting)    a_wait=$(( a_wait + 1 )) ;;
+      agy:idle)       a_idle=$(( a_idle + 1 )) ;;
+      pi:permission)  p_perm=$(( p_perm + 1 )) ;;
+      pi:running)     p_run=$(( p_run + 1 )) ;;
+      pi:waiting)     p_wait=$(( p_wait + 1 )) ;;
+      pi:idle)        p_idle=$(( p_idle + 1 )) ;;
+      *:permission)   c_perm=$(( c_perm + 1 )) ;;
+      *:running)      c_run=$(( c_run + 1 )) ;;
+      *:waiting)      c_wait=$(( c_wait + 1 )) ;;
+      *:idle)         c_idle=$(( c_idle + 1 )) ;;
+    esac
+  done < <(
+    jq -r '[.state, (.updated | tostring), (.tmux_pane // ""),
+            (.agent // "claude")] | join("\u001f")' "${files[@]}"
+  )
+
+  local out="" seg
+  for seg in \
+    "$(_fmt_agent_status C '#7dcfff' "$c_perm" "$c_run" "$c_wait" "$c_idle")" \
+    "$(_fmt_agent_status A '#bb9af7' "$a_perm" "$a_run" "$a_wait" "$a_idle")" \
+    "$(_fmt_agent_status P '#e0af68' "$p_perm" "$p_run" "$p_wait" "$p_idle")"; do
+    [ -z "$seg" ] && continue
+    [ -n "$out" ] && out="$out "
+    out="${out}${seg}"
+  done
+  [ -n "$out" ] && printf '%s' "$out"
 }
 
 purge_stale() {
@@ -274,17 +321,14 @@ purge_stale() {
   }
   local now panes count=0
   now=$(date +%s)
-  panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)
+  panes=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
   while IFS=$'\x1f' read -r filepath pane state updated; do
     local age=$(( now - updated )) remove=false
-    # Pane gone
-    if [ -n "$pane" ] && [ -n "$panes" ]; then
-      printf '%s\n' "$panes" \
-        | grep -qF "$pane" || remove=true
-    fi
-    # Idle/waiting over 24h
-    if [ "$age" -gt 86400 ] \
-        && [ "$state" != "running" ]; then
+    if pane_is_dead_or_shell "$pane" "$panes" "$age"; then
+      remove=true
+    elif [ -z "$pane" ] && [ "$state" = "running" ] && [ "$age" -gt 14400 ]; then
+      remove=true
+    elif [ "$age" -gt 86400 ] && [ "$state" != "running" ]; then
       remove=true
     fi
     if [ "$remove" = true ]; then
@@ -300,8 +344,8 @@ purge_stale() {
 
 # Sub-commands
 case "${1:-}" in
-  --list)   list_sessions "$2"; exit 0 ;;
-  --list-hosts) list_hosts "$2"; exit 0 ;;
+  --list)   list_sessions "${2:-}" "${3:-all}"; exit 0 ;;
+  --list-hosts) list_hosts "${2:-}" "${3:-}"; exit 0 ;;
   --cycle-host)
     cur="$(host_scope)"
     order=(all home $(remote_hubs))
@@ -311,7 +355,21 @@ case "${1:-}" in
         n="${order[$(( (i + 1) % ${#order[@]} ))]}" && break
     done
     echo "$n" > "$HOST_STATE"
-    printf 'change-prompt(%s ❯ )+reload(%s --list-hosts)' "$n" "$0"
+    printf 'change-prompt(%s/%s ❯ )+reload(%s --list-hosts)' \
+      "$n" "$(agent_scope)" "$0"
+    exit 0
+    ;;
+  --cycle-agent)
+    cur="$(agent_scope)"
+    order=(all claude agy)
+    n=all
+    for i in "${!order[@]}"; do
+      [ "${order[$i]}" = "$cur" ] && \
+        n="${order[$(( (i + 1) % ${#order[@]} ))]}" && break
+    done
+    echo "$n" > "$AGENT_STATE"
+    printf 'change-prompt(%s/%s ❯ )+reload(%s --list-hosts)' \
+      "$(host_scope)" "$n" "$0"
     exit 0
     ;;
   --count)  count_sessions; exit 0 ;;
@@ -340,6 +398,7 @@ esac
 clean_stale
 
 echo all > "$HOST_STATE"
+echo all > "$AGENT_STATE"
 sessions=$(list_hosts)
 
 if [ -z "$sessions" ]; then
@@ -354,10 +413,11 @@ selected=$(printf '%s\n' "$sessions" | fzf \
   --delimiter=$'\t' \
   --with-nth=1..4 \
   --border-label ' agent sessions ' \
-  --prompt ' all  ' \
-  --header $'C-r host  C-a all  C-p ▲perm  C-o ●run  C-w ◐wait  C-i ○idle  C-x ✗stale  C-d purge' \
+  --prompt ' all/all ❯ ' \
+  --header $'C-r host  C-t agent  C-a all  C-p ▲perm  C-o ●run  C-w ◐wait  C-i ○idle  C-x ✗stale  C-d purge' \
   --bind 'tab:down,btab:up' \
   --bind "ctrl-r:transform($0 --cycle-host)" \
+  --bind "ctrl-t:transform($0 --cycle-agent)" \
   --bind "ctrl-a:change-prompt( all  )+reload($0 --list-hosts)" \
   --bind "ctrl-p:change-prompt( ▲ perm  )+reload($0 --list-hosts permission)" \
   --bind "ctrl-o:change-prompt( ● run  )+reload($0 --list-hosts running)" \

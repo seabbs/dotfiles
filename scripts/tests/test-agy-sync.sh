@@ -288,8 +288,9 @@ else
 fi
 
 SESSIONIZER="$ROOT/scripts/sessionizer.sh"
-if grep -q 'feature branch (claude)' "$SESSIONIZER" &&
-  grep -q 'feature branch (agy)' "$SESSIONIZER" &&
+if grep -q 'feature branch (%s)' "$SESSIONIZER" &&
+  grep -q '"(claude)"' "$SESSIONIZER" &&
+  grep -q '"(agy)"' "$SESSIONIZER" &&
   grep -q 'pick_agent' "$SESSIONIZER" &&
   grep -q 'active:' "$SESSIONIZER"; then
   pass "sessionizer.sh offers claude/agy feature & session choice and tags active sessions by agent"

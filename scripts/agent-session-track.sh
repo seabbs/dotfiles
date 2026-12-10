@@ -28,20 +28,21 @@ elif [ "$AGENT" = "agy" ]; then
   PARENT_ID=$(printf '%s' "$INPUT" |
     jq -r '.parentConversationId // empty')
   [ -n "$PARENT_ID" ] && emit_ok
-  SESSION_ID=$(printf '%s' "$INPUT" |
-    jq -r '.conversationId // .session_id // empty')
   [ -z "$EVENT" ] && EVENT=$(printf '%s' "$INPUT" |
     jq -r '.hookEventName // empty')
   if [ "$EVENT" = "PreInvocation" ]; then
     INV_NUM=$(printf '%s' "$INPUT" | jq -r '.invocationNum // 0')
     [ "${INV_NUM:-0}" != "0" ] && emit_ok
   fi
-  if [ -z "$SESSION_ID" ]; then
-    if [ -n "${TMUX_PANE:-}" ]; then
-      SESSION_ID="${AGENT}-${TMUX_PANE#%}"
-    else
-      SESSION_ID="${AGENT}-standalone"
-    fi
+  # Key by tmux pane inside tmux: agy subagents share the parent's TMUX_PANE
+  # without sending parentConversationId on stdin, so a pane-keyed ID keeps
+  # strictly one [A] entry per tmux pane.
+  if [ -n "${TMUX_PANE:-}" ]; then
+    SESSION_ID="agy-pane-${TMUX_PANE#%}"
+  else
+    SESSION_ID=$(printf '%s' "$INPUT" |
+      jq -r '.conversationId // .session_id // empty')
+    [ -z "$SESSION_ID" ] && SESSION_ID="agy-standalone"
   fi
 else
   SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty')
