@@ -82,13 +82,17 @@ list_hosts() {
   } | if [ -n "$badge" ]; then grep -E "$badge" || true; else cat; fi
 }
 
-# Return 0 when a pane is missing or has exited back to an idle shell.
+# Return 0 when a pane is missing, recycled into another session, or exited back
+# to an idle shell.
 pane_is_dead_or_shell() {
-  local pane_id="$1" panes="$2" age="${3:-999}" line cmd
+  local pane_id="$1" panes="$2" age="${3:-999}" want_ts="${4:-}" line sess cmd rest
   [ -z "$pane_id" ] || [ -z "$panes" ] && return 1
   line=$(printf '%s\n' "$panes" | awk -F'|' -v p="$pane_id" '$1==p {print; exit}')
   [ -z "$line" ] && return 0
-  cmd="${line#*|}"
+  rest="${line#*|}"
+  sess="${rest%%|*}"
+  cmd="${rest#*|}"
+  [ -n "$want_ts" ] && [ -n "$sess" ] && [ "$sess" != "$want_ts" ] && return 0
   case "$cmd" in
     zsh|-zsh|bash|-bash|fish|-fish)
       [ "$age" -gt 60 ] && return 0
@@ -104,17 +108,17 @@ clean_stale() {
   [ -f "${files[0]}" ] || return 0
   local panes now
   now=$(date +%s)
-  panes=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
+  panes=$(tmux list-panes -a -F '#{pane_id}|#{session_name}|#{pane_current_command}' 2>/dev/null)
   [ -z "$panes" ] && return 0
-  while IFS=$'\x1f' read -r filepath pane updated; do
+  while IFS=$'\x1f' read -r filepath pane ts updated; do
     [ -z "$pane" ] && continue
     local age=$(( now - ${updated:-0} ))
-    if pane_is_dead_or_shell "$pane" "$panes" "$age"; then
+    if pane_is_dead_or_shell "$pane" "$panes" "$age" "$ts"; then
       rm -f "$filepath"
     fi
   done < <(
-    jq -r '[input_filename, (.tmux_pane // ""), (.updated | tostring)] | join("\u001f")' \
-      "${files[@]}"
+    jq -r '[input_filename, (.tmux_pane // ""), (.tmux_session // ""),
+            (.updated | tostring)] | join("\u001f")' "${files[@]}"
   )
 }
 
@@ -126,7 +130,7 @@ list_sessions() {
   [ -f "${files[0]}" ] || return 0
   local now panes
   now=$(date +%s)
-  panes=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
+  panes=$(tmux list-panes -a -F '#{pane_id}|#{session_name}|#{pane_current_command}' 2>/dev/null)
 
   # Single jq call reads every session file in one fork. Use unit separator
   # (\u001f) rather than @tsv: bash collapses consecutive whitespace IFS
@@ -144,9 +148,12 @@ list_sessions() {
     sid=$(basename "$filepath" .json)
     age=$(( now - updated ))
 
-    # Stale detection: pane gone, exited to bare shell, standalone running >4h,
-    # or idle/waiting >24h.
-    if pane_is_dead_or_shell "$pane_id" "$panes" "$age"; then
+    # Stale detection: pane gone/recycled, exited to bare shell, standalone
+    # agy entry (background subagent without tmux), standalone running >4h, or
+    # idle/waiting >24h.
+    if pane_is_dead_or_shell "$pane_id" "$panes" "$age" "$ts"; then
+      state="stale"
+    elif [ "$agent" = "agy" ] && [ -z "$pane_id" ] && [ -n "$panes" ]; then
       state="stale"
     elif [ -z "$pane_id" ] && [ "$state" = "running" ] && [ "$age" -gt 14400 ]; then
       state="stale"
@@ -267,17 +274,18 @@ status_bar() {
   [ -f "${files[0]}" ] || return 0
   local now panes
   now=$(date +%s)
-  panes=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
+  panes=$(tmux list-panes -a -F '#{pane_id}|#{session_name}|#{pane_current_command}' 2>/dev/null)
 
   local c_perm=0 c_run=0 c_wait=0 c_idle=0
   local a_perm=0 a_run=0 a_wait=0 a_idle=0
   local p_perm=0 p_run=0 p_wait=0 p_idle=0
 
-  while IFS=$'\x1f' read -r state updated pane_id agent; do
+  while IFS=$'\x1f' read -r state updated pane_id ts agent; do
     local age=$(( now - updated ))
-    if pane_is_dead_or_shell "$pane_id" "$panes" "$age"; then
+    if pane_is_dead_or_shell "$pane_id" "$panes" "$age" "$ts"; then
       continue
     fi
+    [ "$agent" = "agy" ] && [ -z "$pane_id" ] && [ -n "$panes" ] && continue
     [ -z "$pane_id" ] && [ "$state" = "running" ] && [ "$age" -gt 14400 ] && continue
     [ "$age" -gt 86400 ] && [ "$state" != "running" ] && continue
 
@@ -297,7 +305,8 @@ status_bar() {
     esac
   done < <(
     jq -r '[.state, (.updated | tostring), (.tmux_pane // ""),
-            (.agent // "claude")] | join("\u001f")' "${files[@]}"
+            (.tmux_session // ""), (.agent // "claude")] | join("\u001f")' \
+      "${files[@]}"
   )
 
   local out="" seg
@@ -321,10 +330,12 @@ purge_stale() {
   }
   local now panes count=0
   now=$(date +%s)
-  panes=$(tmux list-panes -a -F '#{pane_id}|#{pane_current_command}' 2>/dev/null)
-  while IFS=$'\x1f' read -r filepath pane state updated; do
+  panes=$(tmux list-panes -a -F '#{pane_id}|#{session_name}|#{pane_current_command}' 2>/dev/null)
+  while IFS=$'\x1f' read -r filepath pane ts agent state updated; do
     local age=$(( now - updated )) remove=false
-    if pane_is_dead_or_shell "$pane" "$panes" "$age"; then
+    if pane_is_dead_or_shell "$pane" "$panes" "$age" "$ts"; then
+      remove=true
+    elif [ "$agent" = "agy" ] && [ -z "$pane" ]; then
       remove=true
     elif [ -z "$pane" ] && [ "$state" = "running" ] && [ "$age" -gt 14400 ]; then
       remove=true
@@ -336,8 +347,9 @@ purge_stale() {
       count=$(( count + 1 ))
     fi
   done < <(
-    jq -r '[input_filename, (.tmux_pane // ""),
-            .state, (.updated | tostring)] | join("\u001f")' "${files[@]}"
+    jq -r '[input_filename, (.tmux_pane // ""), (.tmux_session // ""),
+            (.agent // "claude"), .state, (.updated | tostring)] | join("\u001f")' \
+      "${files[@]}"
   )
   printf "Purged %d stale session(s)\n" "$count"
 }

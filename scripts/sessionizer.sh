@@ -179,7 +179,9 @@ session_agent_tags() {
       tags[$1] = (tags[$1] ? tags[$1] "," $2 : $2)
     }
     END {
-      for (s in tags) print s "\t" tags[s]
+      out = ""
+      for (s in tags) out = (out ? out ";" : "") s "=" tags[s]
+      printf "%s", out
     }
   '
 }
@@ -207,9 +209,9 @@ list_sessions() {
     done
   } | awk -F'|' -v tmap="$tag_map" '
       BEGIN {
-        n = split(tmap, rows, "\n")
+        n = split(tmap, rows, ";")
         for (i = 1; i <= n; i++) {
-          if (split(rows[i], kv, "\t") == 2) atag[kv[1]] = kv[2]
+          if (split(rows[i], kv, "=") == 2) atag[kv[1]] = kv[2]
         }
       }
       NF && $2 && !seen[$2]++ {

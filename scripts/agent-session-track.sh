@@ -34,15 +34,17 @@ elif [ "$AGENT" = "agy" ]; then
     INV_NUM=$(printf '%s' "$INPUT" | jq -r '.invocationNum // 0')
     [ "${INV_NUM:-0}" != "0" ] && emit_ok
   fi
-  # Key by tmux pane inside tmux: agy subagents share the parent's TMUX_PANE
-  # without sending parentConversationId on stdin, so a pane-keyed ID keeps
-  # strictly one [A] entry per tmux pane.
+  # Key by tmux pane inside tmux: agy's background language server runs
+  # subagent hooks without TMUX_PANE (cannot be switched to in tmux), while
+  # interactive TUI sessions carry TMUX_PANE.
   if [ -n "${TMUX_PANE:-}" ]; then
     SESSION_ID="agy-pane-${TMUX_PANE#%}"
-  else
+  elif [ -n "${AGENT_TRACK_ALLOW_NO_TMUX:-}" ]; then
     SESSION_ID=$(printf '%s' "$INPUT" |
       jq -r '.conversationId // .session_id // empty')
     [ -z "$SESSION_ID" ] && SESSION_ID="agy-standalone"
+  else
+    emit_ok
   fi
 else
   SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty')
