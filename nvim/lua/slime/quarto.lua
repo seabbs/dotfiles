@@ -4,21 +4,72 @@
 
 local M = {}
 
+-- Display/data fences that should never be sent to an interactive code REPL.
+local NON_CODE_LANGS = {
+  bib = true,
+  bibtex = true,
+  console = true,
+  csv = true,
+  diff = true,
+  dot = true,
+  graphviz = true,
+  html = true,
+  json = true,
+  jsonl = true,
+  latex = true,
+  markdown = true,
+  math = true,
+  md = true,
+  mermaid = true,
+  output = true,
+  plain = true,
+  qmd = true,
+  quarto = true,
+  tex = true,
+  text = true,
+  toml = true,
+  tsv = true,
+  txt = true,
+  xml = true,
+  yaml = true,
+  yml = true,
+}
+
+local function fence_lang(line)
+  return line:match("^```%{%s*([%w_%-]+)") or line:match("^```([%w_%-]+)")
+end
+
 local function is_block_start(line)
-  return line:match("^```%{") or line:match("^```%w")
+  local lang = fence_lang(line)
+  return lang ~= nil and not NON_CODE_LANGS[lang:lower()]
+end
+
+local function is_any_fence_open(line)
+  return fence_lang(line) ~= nil
+end
+
+local function is_fence_close(line)
+  return line:match("^```%s*$") ~= nil
 end
 
 local function find_code_block()
   local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
-  local lines = vim.api.nvim_buf_get_lines(
-    0, 0, -1, false
-  )
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+
+  local scan_from = cursor_line
+  if is_fence_close(lines[cursor_line] or "") then
+    scan_from = cursor_line - 1
+  end
 
   local start_line = nil
-  for i = cursor_line, 1, -1 do
-    if is_block_start(lines[i]) then
+  for i = scan_from, 1, -1 do
+    if i < cursor_line and is_fence_close(lines[i]) then
+      return nil
+    elseif is_block_start(lines[i]) then
       start_line = i
       break
+    elseif is_any_fence_open(lines[i]) then
+      return nil
     end
   end
 
@@ -27,14 +78,14 @@ local function find_code_block()
   end
 
   local end_line = nil
-  for i = cursor_line, #lines do
-    if i > start_line and lines[i]:match("^```%s*$") then
+  for i = start_line + 1, #lines do
+    if is_fence_close(lines[i]) then
       end_line = i
       break
     end
   end
 
-  if not end_line then
+  if not end_line or end_line < cursor_line then
     return nil
   end
 
@@ -60,39 +111,33 @@ end
 
 function M.get_code_blocks_to_cursor()
   local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
-  local lines = vim.api.nvim_buf_get_lines(
-    0, 0, -1, false
-  )
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
   local code_blocks = {}
-  local in_block = false
-  local block_start = nil
+  local state = "outside" -- "outside" | "code" | "skip"
   local current_block = {}
 
   for i, line in ipairs(lines) do
     if i > cursor_line then break end
-    if is_block_start(line) then
-      in_block = true
-      block_start = i
-      current_block = {}
-    elseif line:match("^```%s*$") and in_block then
-      in_block = false
-      if #current_block > 0 then
-        table.insert(
-          code_blocks,
-          table.concat(current_block, "\n")
-        )
+    if state == "outside" then
+      if is_block_start(line) then
+        state = "code"
+        current_block = {}
+      elseif is_any_fence_open(line) then
+        state = "skip"
       end
-    elseif in_block then
+    elseif is_fence_close(line) then
+      if state == "code" and #current_block > 0 then
+        table.insert(code_blocks, table.concat(current_block, "\n"))
+      end
+      state = "outside"
+    elseif state == "code" then
       table.insert(current_block, line)
     end
   end
 
   -- Include partial block if cursor is inside one
-  if in_block and #current_block > 0 then
-    table.insert(
-      code_blocks,
-      table.concat(current_block, "\n")
-    )
+  if state == "code" and #current_block > 0 then
+    table.insert(code_blocks, table.concat(current_block, "\n"))
   end
 
   if #code_blocks == 0 then
@@ -107,26 +152,25 @@ function M.get_code_blocks_to_cursor()
 end
 
 function M.get_all_code_blocks()
-  local lines = vim.api.nvim_buf_get_lines(
-    0, 0, -1, false
-  )
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
   local code_blocks = {}
-  local in_block = false
+  local state = "outside"
   local current_block = {}
 
   for _, line in ipairs(lines) do
-    if is_block_start(line) then
-      in_block = true
-      current_block = {}
-    elseif line:match("^```%s*$") and in_block then
-      in_block = false
-      if #current_block > 0 then
-        table.insert(
-          code_blocks,
-          table.concat(current_block, "\n")
-        )
+    if state == "outside" then
+      if is_block_start(line) then
+        state = "code"
+        current_block = {}
+      elseif is_any_fence_open(line) then
+        state = "skip"
       end
-    elseif in_block then
+    elseif is_fence_close(line) then
+      if state == "code" and #current_block > 0 then
+        table.insert(code_blocks, table.concat(current_block, "\n"))
+      end
+      state = "outside"
+    elseif state == "code" then
       table.insert(current_block, line)
     end
   end
@@ -144,24 +188,18 @@ end
 
 function M.next_block()
   local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
-  local lines = vim.api.nvim_buf_get_lines(
-    0, 0, -1, false
-  )
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
   for i = cursor_line + 1, #lines do
     if is_block_start(lines[i]) then
       -- Find the closing fence, land on last code line
       for j = i + 1, #lines do
-        if lines[j]:match("^```%s*$") then
-          vim.api.nvim_win_set_cursor(
-            0, { j - 1, 0 }
-          )
+        if is_fence_close(lines[j]) then
+          vim.api.nvim_win_set_cursor(0, { j - 1, 0 })
           return
         end
       end
       -- No closing fence, go to end of file
-      vim.api.nvim_win_set_cursor(
-        0, { #lines, 0 }
-      )
+      vim.api.nvim_win_set_cursor(0, { #lines, 0 })
       return
     end
   end
@@ -170,9 +208,7 @@ end
 
 function M.prev_block()
   local cursor_line = vim.api.nvim_win_get_cursor(0)[1]
-  local lines = vim.api.nvim_buf_get_lines(
-    0, 0, -1, false
-  )
+  local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
   -- Search backwards; skip the fence of the block we're
   -- already inside (cursor_line - 2 skips current)
   local start = cursor_line - 2
@@ -183,9 +219,7 @@ function M.prev_block()
       return
     end
   end
-  vim.notify(
-    "No previous code block", vim.log.levels.INFO
-  )
+  vim.notify("No previous code block", vim.log.levels.INFO)
 end
 
 return M

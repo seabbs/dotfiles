@@ -24,6 +24,24 @@ return {
         highlight = "RenderMarkdownMath",
       },
     },
+    config = function(_, opts)
+      require("render-markdown").setup(opts)
+      -- Nested image links inside badge tables ([![alt](svg)](url)) double-count
+      -- concealed spans in render-markdown's width calculation and trip an
+      -- assert(width >= 0, 'invalid table layout'). Returning nil lets
+      -- render-markdown skip box-drawing that unrenderable badge row cleanly.
+      local ok, Table = pcall(require, "render-markdown.render.markdown.table")
+      if ok and type(Table.parse_row) == "function" then
+        local orig = Table.parse_row
+        Table.parse_row = function(...)
+          local pok, res = pcall(orig, ...)
+          if pok then
+            return res
+          end
+          return nil
+        end
+      end
+    end,
   },
 
   -- Nabla: hover-preview LaTeX as ASCII/Unicode art
