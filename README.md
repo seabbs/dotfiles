@@ -35,8 +35,8 @@ deliberately leaves an existing install alone.
 
 | Directory | Purpose |
 |---|---|
-| `.gemini/` | Antigravity (`agy`) global rules, hooks, skills, and MCP config |
 | `aerospace/` | AeroSpace tiling window manager configuration |
+| `antigravity/` | Antigravity (`agy`) global rules, hooks, skills, and MCP config |
 | `bat/` | Bat (syntax-highlighted cat) configuration |
 | `brew/` | Homebrew installation |
 | `claude/` | Claude Code config (submodule: [seabbs/claude](https://github.com/seabbs/claude)) |
@@ -87,11 +87,11 @@ It runs automatically during setup, or can be run standalone.
 | `gh/config.yml` | `~/.config/gh/config.yml` |
 | `ghostty/config` | `~/.config/ghostty/config` |
 | `gh/dash.yml` | `~/.config/gh-dash/config.yml` |
-| `.gemini/GEMINI.md` | `~/.gemini/GEMINI.md` |
-| `.gemini/config/hooks.json` | `~/.gemini/config/hooks.json` |
-| `.gemini/config/skills.json` | `~/.gemini/config/skills.json` |
-| `.gemini/config/mcp_config.json` | `~/.gemini/config/mcp_config.json` |
-| `.gemini/config/skills/*` | `~/.gemini/config/skills/*` |
+| `antigravity/GEMINI.md` | `~/.gemini/GEMINI.md` |
+| `antigravity/config/hooks.json` | `~/.gemini/config/hooks.json` |
+| `antigravity/config/skills.json` | `~/.gemini/config/skills.json` |
+| `antigravity/config/mcp_config.json` | `~/.gemini/config/mcp_config.json` |
+| `antigravity/config/skills/*` | `~/.gemini/config/skills/*` |
 | `tv/config.toml` | `~/.config/television/config.toml` |
 | `tv/cable/all-files.toml` | `~/.config/television/cable/all-files.toml` |
 | `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` |
