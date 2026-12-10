@@ -15,7 +15,11 @@ bad() { echo "FAIL: $1"; fail=1; }
 
 # --------------------------------------------------------------- 1. configs
 
-HOOKS="$ROOT/.gemini/config/hooks.json"
+[ ! -d "$ROOT/.gemini" ] &&
+  pass "legacy .gemini/ directory removed from dotfiles repo" ||
+  bad ".gemini/ directory still exists in dotfiles repo"
+
+HOOKS="$ROOT/antigravity/config/hooks.json"
 if [ -f "$HOOKS" ] && jq empty "$HOOKS" 2>/dev/null; then
   pass "hooks.json is valid JSON"
 else
@@ -37,7 +41,7 @@ else
   bad "hooks.json schema mismatch"
 fi
 
-SKILLS_JSON="$ROOT/.gemini/config/skills.json"
+SKILLS_JSON="$ROOT/antigravity/config/skills.json"
 if [ -f "$SKILLS_JSON" ] &&
   jq -e '
     (.entries | map(.path) | index("~/code/seabbs/skills/plugins/dev-workflow/skills")) != null and
@@ -56,7 +60,7 @@ cmds=(
 )
 missing_skills=0
 for c in "${cmds[@]}"; do
-  sf="$ROOT/.gemini/config/skills/$c/SKILL.md"
+  sf="$ROOT/antigravity/config/skills/$c/SKILL.md"
   if [ ! -f "$sf" ] || ! grep -q "^name: $c$" "$sf" ||
     ! grep -q "^description:" "$sf"; then
     missing_skills=$((missing_skills + 1))
@@ -66,7 +70,7 @@ done
   pass "all 9 custom commands wrapped as SKILL.md" ||
   bad "$missing_skills wrapped command skills missing or lacking frontmatter"
 
-MCP_JSON="$ROOT/.gemini/config/mcp_config.json"
+MCP_JSON="$ROOT/antigravity/config/mcp_config.json"
 if [ -f "$MCP_JSON" ] &&
   jq -e '.mcpServers.qmd != null and .mcpServers["julia-repl"] != null' \
     "$MCP_JSON" >/dev/null 2>&1; then
@@ -75,11 +79,11 @@ else
   bad "mcp_config.json missing qmd or julia-repl"
 fi
 
-[ ! -f "$ROOT/.gemini/settings.json" ] &&
-  pass "obsolete Gemini CLI .gemini/settings.json removed" ||
-  bad ".gemini/settings.json still exists"
+[ ! -f "$ROOT/antigravity/settings.json" ] &&
+  pass "obsolete Gemini CLI settings.json not present" ||
+  bad "antigravity/settings.json exists"
 
-GEMINI_MD="$ROOT/.gemini/GEMINI.md"
+GEMINI_MD="$ROOT/antigravity/GEMINI.md"
 if [ -f "$GEMINI_MD" ] &&
   grep -q "## jj (Jujutsu) + tuicr" "$GEMINI_MD" &&
   grep -q "## Review bot (seabbs-review-bot)" "$GEMINI_MD" &&
@@ -229,16 +233,15 @@ fi
 # --------------------------------------------------- 4. links & zsh aliases
 
 LINK_SH="$ROOT/scripts/link.sh"
-if grep -q '\.gemini/config/hooks\.json' "$LINK_SH" &&
-  grep -q '\.gemini/config/skills\.json' "$LINK_SH" &&
-  grep -q '\.gemini/config/mcp_config\.json' "$LINK_SH" &&
-  grep -q '\.gemini/config/skills/' "$LINK_SH" &&
-  ! grep -q 'link "\.gemini/config/skills"' "$LINK_SH" &&
-  ! grep -q 'link "\.gemini/settings\.json"' "$LINK_SH" &&
-  ! grep -q 'link "\.gemini/commands"' "$LINK_SH"; then
-  pass "link.sh links ~/.gemini/config files and per-skill dirs without obsolete Gemini CLI links"
+if grep -q 'antigravity/GEMINI\.md' "$LINK_SH" &&
+  grep -q 'antigravity/config/hooks\.json' "$LINK_SH" &&
+  grep -q 'antigravity/config/skills\.json' "$LINK_SH" &&
+  grep -q 'antigravity/config/mcp_config\.json' "$LINK_SH" &&
+  grep -q 'antigravity/config/skills/' "$LINK_SH" &&
+  ! grep -q 'link "\.gemini/' "$LINK_SH"; then
+  pass "link.sh links antigravity/ sources into ~/.gemini/ without legacy .gemini/ repo paths"
 else
-  bad "link.sh missing per-skill links or still linking obsolete Gemini CLI files"
+  bad "link.sh not updated to antigravity/ directory"
 fi
 
 ALIASES="$ROOT/shell/ai-cli-aliases.zsh"
