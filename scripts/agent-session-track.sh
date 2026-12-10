@@ -4,7 +4,7 @@
 #
 # Supports:
 #   Claude Code (JSON on stdin)
-#   Gemini CLI (JSON on stdin + optional args: agent event)
+#   Antigravity / agy (JSON on stdin + args: agy [event])
 
 STATUS_DIR="$HOME/.agent/session-monitor"
 mkdir -p "$STATUS_DIR"
@@ -25,8 +25,13 @@ if [ "$AGENT" = "claude" ]; then
   SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty')
   [ -z "$EVENT" ] && EVENT=$(printf '%s' "$INPUT" | jq -r '.hook_event_name // empty')
 elif [ "$AGENT" = "agy" ]; then
-  SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.conversationId // .session_id // empty')
-  [ -z "$EVENT" ] && EVENT=$(printf '%s' "$INPUT" | jq -r '.hookEventName // empty')
+  PARENT_ID=$(printf '%s' "$INPUT" |
+    jq -r '.parentConversationId // empty')
+  [ -n "$PARENT_ID" ] && emit_ok
+  SESSION_ID=$(printf '%s' "$INPUT" |
+    jq -r '.conversationId // .session_id // empty')
+  [ -z "$EVENT" ] && EVENT=$(printf '%s' "$INPUT" |
+    jq -r '.hookEventName // empty')
   if [ "$EVENT" = "PreInvocation" ]; then
     INV_NUM=$(printf '%s' "$INPUT" | jq -r '.invocationNum // 0')
     [ "${INV_NUM:-0}" != "0" ] && emit_ok
@@ -39,11 +44,9 @@ elif [ "$AGENT" = "agy" ]; then
     fi
   fi
 else
-  # Gemini or other
   SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty')
   if [ -z "$SESSION_ID" ]; then
-    # Fallback: use tmux pane id to identify session if no ID provided
-    if [ -n "$TMUX_PANE" ]; then
+    if [ -n "${TMUX_PANE:-}" ]; then
       SESSION_ID="${AGENT}-${TMUX_PANE#%}"
     else
       SESSION_ID="${AGENT}-standalone"
@@ -53,6 +56,18 @@ fi
 
 [ -z "$SESSION_ID" ] && emit_ok
 STATUS_FILE="$STATUS_DIR/$SESSION_ID.json"
+
+# Replace any earlier agy conversation file on the same tmux pane
+if [ "$AGENT" = "agy" ] && [ "$EVENT" = "SessionStart" ] &&
+  [ -n "${TMUX_PANE:-}" ]; then
+  for prev in "$STATUS_DIR"/*.json; do
+    [ -f "$prev" ] && [ "$prev" != "$STATUS_FILE" ] || continue
+    if [ "$(jq -r '(.agent // "") + ":" + (.tmux_pane // "")' "$prev" \
+      2>/dev/null)" = "agy:$TMUX_PANE" ]; then
+      rm -f "$prev"
+    fi
+  done
+fi
 
 # SessionEnd: clean up
 if [ "$EVENT" = "SessionEnd" ]; then
@@ -77,13 +92,6 @@ case "$EVENT" in
       *)                 STATE="waiting" ;;
     esac
     ;;
-  # Gemini events
-  BeforeAgent)
-    STATE="running"
-    ;;
-  AfterAgent)
-    STATE="waiting"
-    ;;
   *)
     # Default to running for start events, waiting for others
     if [[ "$EVENT" == *"Start"* ]]; then
@@ -94,7 +102,7 @@ case "$EVENT" in
     ;;
 esac
 
-CWD=$(printf '%s' "$INPUT" | jq -r '.cwd // empty')
+CWD=$(printf '%s' "$INPUT" | jq -r '.cwd // .workspacePaths[0] // empty')
 [ -z "$CWD" ] && CWD="$PWD"
 PROJECT=$(basename "$CWD")
 

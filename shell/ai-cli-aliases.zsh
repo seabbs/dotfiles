@@ -1,11 +1,11 @@
 # AI CLI Tool Configuration
-# Set AGENT_CLI_PRIMARY_TOOL to your preferred primary AI CLI (e.g., 'claude', 'gemini')
-# Defaults to 'claude' if not set.
-: ${AGENT_CLI_PRIMARY_TOOL:=claude}
+# Set AGENT_CLI_PRIMARY_TOOL to your preferred primary AI CLI (e.g., 'claude', 'agy')
+# Defaults to 'claude' if not set. Exported so tmux/nvim subprocesses see it.
+export AGENT_CLI_PRIMARY_TOOL="${AGENT_CLI_PRIMARY_TOOL:-claude}"
 
-# Set AGENT_CLI_DEV_TOOL to your preferred development-focused AI CLI (e.g., 'claude', 'gemini')
-# Defaults to 'claude' if not set.
-: ${AGENT_CLI_DEV_TOOL:=claude}
+# Set AGENT_CLI_DEV_TOOL to your preferred development-focused AI CLI (e.g., 'claude', 'agy')
+# Defaults to 'claude' if not set. Exported so tmuxinator, sessionizer, and nvim see it.
+export AGENT_CLI_DEV_TOOL="${AGENT_CLI_DEV_TOOL:-claude}"
 
 # Root directory for code repositories, organised by GitHub org
 # Defaults to ~/code if not set.
@@ -95,7 +95,6 @@ tc() {
 alias ai='${AGENT_CLI_PRIMARY_TOOL}'
 alias ai-auto='${AGENT_CLI_PRIMARY_TOOL} --permission-mode auto'
 alias cai='claude'
-alias gai='gemini'
 alias aai='agy'
 
 # General model aliases
@@ -133,28 +132,6 @@ alias daily-run='~/spaceship/daily-work-prep/run-all-daily.sh'
 # Claude workspace aliases
 alias claude-spaceship='cd ~/spaceship && ${AGENT_CLI_PRIMARY_TOOL}'
 alias spaceship='cd ~/spaceship'
-
-# =============================================================================
-# Gemini specific functions
-# =============================================================================
-
-# Start a gemini project session with tmuxinator
-# Usage: gproj <project-name>
-gproj() {
-  AGENT_CLI_DEV_TOOL="gemini" proj "$@"
-}
-
-# Start a gemini agent session
-# Usage: gagent [project] [worktree]
-gagent() {
-  AGENT_CLI_DEV_TOOL="gemini" agent "$@"
-}
-
-# Create a new worktree window for gemini agent session
-# Usage: gagent-feat <branch-name> [base-branch]
-gagent-feat() {
-  AGENT_CLI_DEV_TOOL="gemini" agent-feat "$@"
-}
 
 # =============================================================================
 # Antigravity (agy) specific functions
@@ -721,7 +698,9 @@ _find_project() {
   # the org dir, where the org-wide CLAUDE.md and /org-* skills have context to
   # work across all its repos. Returns the bare org name so callers resolve
   # project_root as $CODE_DIR/<org>.
-  if [[ -d "$code_dir/$partial" && -f "$code_dir/$partial/CLAUDE.md" ]]; then
+  if [[ -d "$code_dir/$partial" ]] && [[ -f "$code_dir/$partial/CLAUDE.md" \
+     || -f "$code_dir/$partial/AGENTS.md" \
+     || -f "$code_dir/$partial/GEMINI.md" ]]; then
     echo "$partial"
     return 0
   fi

@@ -242,7 +242,8 @@ list_orgs() {
   for org_dir in "$CODE_DIR"/*/; do
     org=$(basename "$org_dir")
     [[ "$org" == "archive" ]] && continue
-    [[ -f "$org_dir/CLAUDE.md" ]] && echo "[org] $org"
+    [[ -f "$org_dir/CLAUDE.md" || -f "$org_dir/AGENTS.md" \
+       || -f "$org_dir/GEMINI.md" ]] && echo "[org] $org"
   done | sort
 }
 
@@ -954,8 +955,9 @@ pick_window() {
     local pane_path is_org=0
     pane_path=$(tmux display-message -t "=$session:1" \
       -p '#{pane_current_path}' 2>/dev/null)
-    [[ "$(dirname "$pane_path")" == "${CODE_DIR%/}" \
-       && -f "$pane_path/CLAUDE.md" ]] && is_org=1
+    [[ "$(dirname "$pane_path")" == "${CODE_DIR%/}" ]] && \
+      [[ -f "$pane_path/CLAUDE.md" || -f "$pane_path/AGENTS.md" \
+         || -f "$pane_path/GEMINI.md" ]] && is_org=1
 
     # No match: ask what kind of window to create. An org session has no single
     # repo, so offer "open repo" (drill into one of its repos) rather than

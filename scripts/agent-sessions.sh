@@ -158,7 +158,6 @@ list_sessions() {
     local agent_label
     case "$agent" in
       claude) agent_label="C" ;;
-      gemini) agent_label="G" ;;
       agy)    agent_label="A" ;;
       pi)     agent_label="P" ;;
       *)      agent_label="?" ;;

@@ -92,7 +92,7 @@
                            …) rooted at the org dir for cross-repo work
   agent [name] [worktree]  open agent session (ai only)
   agent-to-proj            upgrade agent to full project layout
-  gproj / gagent           gemini variants of proj / agent
+  aproj / aagent           agy variants of proj / agent
   lsproj [filter]          list available projects
   gm                       checkout main and pull latest
 
@@ -122,7 +122,7 @@
   SHELL: AI COMMANDS
   ----------------------------------------------------------------
   ai             direct CLI agent (no tmux)
-  cai / gai      explicit claude / gemini aliases
+  cai / aai      explicit claude / agy aliases
   tc <cmd>       tmux + claude session
   commit         commit (haiku)
   review         review in tuicr (no args / PR number / range)

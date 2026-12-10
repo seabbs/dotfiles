@@ -35,7 +35,7 @@ deliberately leaves an existing install alone.
 
 | Directory | Purpose |
 |---|---|
-| `.gemini/` | Gemini CLI and Antigravity (`agy`) global rules, hooks, skills, and MCP config |
+| `.gemini/` | Antigravity (`agy`) global rules, hooks, skills, and MCP config |
 | `aerospace/` | AeroSpace tiling window manager configuration |
 | `bat/` | Bat (syntax-highlighted cat) configuration |
 | `brew/` | Homebrew installation |
@@ -88,11 +88,10 @@ It runs automatically during setup, or can be run standalone.
 | `ghostty/config` | `~/.config/ghostty/config` |
 | `gh/dash.yml` | `~/.config/gh-dash/config.yml` |
 | `.gemini/GEMINI.md` | `~/.gemini/GEMINI.md` |
-| `.gemini/settings.json` | `~/.gemini/settings.json` |
 | `.gemini/config/hooks.json` | `~/.gemini/config/hooks.json` |
 | `.gemini/config/skills.json` | `~/.gemini/config/skills.json` |
 | `.gemini/config/mcp_config.json` | `~/.gemini/config/mcp_config.json` |
-| `.gemini/config/skills` | `~/.gemini/config/skills` |
+| `.gemini/config/skills/*` | `~/.gemini/config/skills/*` |
 | `tv/config.toml` | `~/.config/television/config.toml` |
 | `tv/cable/all-files.toml` | `~/.config/television/cable/all-files.toml` |
 | `claude/CLAUDE.md` | `~/.claude/CLAUDE.md` |

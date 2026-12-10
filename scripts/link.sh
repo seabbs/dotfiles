@@ -69,19 +69,22 @@ link "bat/config"                "$HOME/.config/bat/config"
 link "gh/config.yml"             "$HOME/.config/gh/config.yml"
 link "gh/dash.yml"               "$HOME/.config/gh-dash/config.yml"
 
-# Gemini CLI and Antigravity (agy)
-link ".gemini/settings.json"          "$HOME/.gemini/settings.json"
+# Antigravity (agy) — link skills individually so ~/.gemini/config/skills can
+# also hold locally installed skills without nesting a directory symlink.
 link ".gemini/GEMINI.md"              "$HOME/.gemini/GEMINI.md"
 link ".gemini/config/hooks.json"      "$HOME/.gemini/config/hooks.json"
 link ".gemini/config/skills.json"     "$HOME/.gemini/config/skills.json"
 link ".gemini/config/mcp_config.json" "$HOME/.gemini/config/mcp_config.json"
-link ".gemini/config/skills"          "$HOME/.gemini/config/skills"
-
-# Link skills library if it exists
-if [ -d "$HOME/code/seabbs/skills" ]; then
-  ln -sfn "$HOME/code/seabbs/skills" "$HOME/.gemini/skills"
-  echo "  $HOME/.gemini/skills -> $HOME/code/seabbs/skills"
-fi
+for skill_dir in "$DOTFILES"/.gemini/config/skills/*; do
+  [ -d "$skill_dir" ] || continue
+  skill_name="$(basename "$skill_dir")"
+  link ".gemini/config/skills/$skill_name" \
+    "$HOME/.gemini/config/skills/$skill_name"
+done
+for stale in "$HOME/.gemini/settings.json" "$HOME/.gemini/commands" \
+  "$HOME/.gemini/skills"; do
+  [ -L "$stale" ] && rm -f "$stale"
+done
 
 # Television (stock cable channels managed by tv update-channels)
 link "tv/config.toml"               "$HOME/.config/television/config.toml"
