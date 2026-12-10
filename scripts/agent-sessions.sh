@@ -99,11 +99,14 @@ list_sessions() {
   now=$(date +%s)
   panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)
 
-  # Single jq call reads every session file in one fork.
-  jq -r '[input_filename, .state, .project, .tmux_session,
-          .tmux_window, .updated,
-          .tmux_pane // "", .agent // "claude"] | @tsv' "${files[@]}" |
-  while IFS=$'\t' read -r filepath state project ts tw updated pane_id agent; do
+  # Single jq call reads every session file in one fork. Use unit separator
+  # (\u001f) rather than @tsv: bash collapses consecutive whitespace IFS
+  # delimiters (including \t) when tmux_session or tmux_window is empty.
+  jq -r '[input_filename, .state, .project, (.tmux_session // ""),
+          (.tmux_window // ""), (.updated | tostring),
+          (.tmux_pane // ""), (.agent // "claude")] | join("\u001f")' \
+    "${files[@]}" |
+  while IFS=$'\x1f' read -r filepath state project ts tw updated pane_id agent; do
     local sid age age_str
     sid=$(basename "$filepath" .json)
     age=$(( now - updated ))
@@ -156,6 +159,8 @@ list_sessions() {
     case "$agent" in
       claude) agent_label="C" ;;
       gemini) agent_label="G" ;;
+      agy)    agent_label="A" ;;
+      pi)     agent_label="P" ;;
       *)      agent_label="?" ;;
     esac
 
@@ -271,7 +276,7 @@ purge_stale() {
   local now panes count=0
   now=$(date +%s)
   panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)
-  while IFS=$'\t' read -r filepath pane state updated; do
+  while IFS=$'\x1f' read -r filepath pane state updated; do
     local age=$(( now - updated )) remove=false
     # Pane gone
     if [ -n "$pane" ] && [ -n "$panes" ]; then
@@ -288,8 +293,8 @@ purge_stale() {
       count=$(( count + 1 ))
     fi
   done < <(
-    jq -r '[input_filename, .tmux_pane // "",
-            .state, .updated] | @tsv' "${files[@]}"
+    jq -r '[input_filename, (.tmux_pane // ""),
+            .state, (.updated | tostring)] | join("\u001f")' "${files[@]}"
   )
   printf "Purged %d stale session(s)\n" "$count"
 }

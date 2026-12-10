@@ -16,9 +16,28 @@ AGENT="${1:-claude}"
 EVENT="${2:-}"
 SESSION_ID=""
 
+emit_ok() {
+  [ "$AGENT" = "agy" ] && printf '{}\n'
+  exit 0
+}
+
 if [ "$AGENT" = "claude" ]; then
   SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty')
   [ -z "$EVENT" ] && EVENT=$(printf '%s' "$INPUT" | jq -r '.hook_event_name // empty')
+elif [ "$AGENT" = "agy" ]; then
+  SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.conversationId // .session_id // empty')
+  [ -z "$EVENT" ] && EVENT=$(printf '%s' "$INPUT" | jq -r '.hookEventName // empty')
+  if [ "$EVENT" = "PreInvocation" ]; then
+    INV_NUM=$(printf '%s' "$INPUT" | jq -r '.invocationNum // 0')
+    [ "${INV_NUM:-0}" != "0" ] && emit_ok
+  fi
+  if [ -z "$SESSION_ID" ]; then
+    if [ -n "${TMUX_PANE:-}" ]; then
+      SESSION_ID="${AGENT}-${TMUX_PANE#%}"
+    else
+      SESSION_ID="${AGENT}-standalone"
+    fi
+  fi
 else
   # Gemini or other
   SESSION_ID=$(printf '%s' "$INPUT" | jq -r '.session_id // empty')
@@ -32,19 +51,19 @@ else
   fi
 fi
 
-[ -z "$SESSION_ID" ] && exit 0
+[ -z "$SESSION_ID" ] && emit_ok
 STATUS_FILE="$STATUS_DIR/$SESSION_ID.json"
 
 # SessionEnd: clean up
 if [ "$EVENT" = "SessionEnd" ]; then
   rm -f "$STATUS_FILE"
-  exit 0
+  emit_ok
 fi
 
 # Map event to state
 case "$EVENT" in
-  # Claude events
-  SessionStart|UserPromptSubmit|PreToolUse|PostToolUse)
+  # Claude and Antigravity active events
+  SessionStart|UserPromptSubmit|PreInvocation|PreToolUse|PostToolUse)
     STATE="running"
     ;;
   Stop)
@@ -122,4 +141,4 @@ if [ "$AGENT" = "claude" ] && { [ "$STATE" = "waiting" ] || [ "$STATE" = "idle" 
   fi
 fi
 
-exit 0
+emit_ok

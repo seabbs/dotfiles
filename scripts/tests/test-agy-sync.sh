@@ -28,7 +28,7 @@ if [ -f "$HOOKS" ] &&
     (.["session-tracker"].SessionStart[0].command != null) and
     (.["session-tracker"].PreInvocation[0].command != null) and
     (.["session-tracker"].Stop[0].command != null) and
-    (.["session-tracker"].PreToolUse[0].hooks[0].command != null) and
+    (.["session-tracker"].PreToolUse == null) and
     (.["session-tracker"].PostToolUse[0].hooks[0].command != null) and
     (.["pre-tool-guards"].PreToolUse[0].hooks[0].command != null)
   ' "$HOOKS" >/dev/null 2>&1; then
