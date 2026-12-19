@@ -106,6 +106,9 @@ eval "$(zoxide init zsh)"
 DOTFILES="$(dirname "$(readlink -f ~/.zshrc)")"
 DOTFILES="$(cd "$DOTFILES/.." && pwd)"
 
+# Shorthand for task: t, tg, hpc, box
+source "$DOTFILES/shell/task-aliases.zsh"
+
 # Sync all repos under ~/code to latest default branch
 alias sync-repos="$DOTFILES/scripts/sync-repos.sh"
 alias job-status="bash $DOTFILES/scripts/job-status.sh"
