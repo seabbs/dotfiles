@@ -6,8 +6,10 @@
 #   hpc                the HPC overview
 #   hpc usage          same as task -g hpc:usage (also hpc jobs, hpc timeline ...)
 #   box disk DIR=~     same as task -g box:disk DIR=~
-# Add WATCH=30 to any of them to repeat it every 30 seconds on one screen
-# (WATCH alone means 30). Ctrl-C stops. For example: hpc usage WATCH=60
+# Add -w to any of them to repeat it every 30 seconds on one screen.
+# -w 10 or --watch=10 sets the seconds, WATCH=10 works too. Ctrl-C stops.
+# For example: hpc usage -w   or   hpc queue -w 10
+# In a project Taskfile, t keeps task's own -w (rerun on file changes).
 # Tab completes task names after tg, hpc and box.
 
 # _task_run <task command...>: run it, or repeat it when WATCH is among the args.
@@ -17,10 +19,18 @@ _task_run() {
   cmd=()
   while [[ $1 != -- ]]; do cmd+=("$1"); shift; done
   shift
-  for a in "$@"; do
+  while (( $# )); do
+    a=$1; shift
     case $a in
-      WATCH=*) every=${a#WATCH=} ;;
-      WATCH) every=30 ;;
+      WATCH=*|--watch=*) every=${a#*=} ;;
+      WATCH|--watch) every=30 ;;
+      -w)
+        if [[ -z $_TASK_NATIVE_W ]]; then
+          every=30
+          [[ $1 == <-> ]] && { every=$1; shift; }
+        else
+          args+=("$a")
+        fi ;;
       *) args+=("$a") ;;
     esac
   done
@@ -48,7 +58,7 @@ t() {
     d=${d%/*}
   done
   if [[ -n $found && $d != $HOME ]]; then
-    if [[ $# -eq 0 ]]; then task --list; else _task_run task -- "$@"; fi
+    if [[ $# -eq 0 ]]; then task --list; else _TASK_NATIVE_W=1 _task_run task -- "$@"; fi
   else
     if [[ $# -eq 0 ]]; then task -g --list; else _task_run task -g -- "$@"; fi
   fi
@@ -61,7 +71,7 @@ tg() {
 # <area> [task] [VAR=value ...] -> task -g <area>[:task] ...
 _task_area() {
   local area=$1; shift
-  if [[ $# -eq 0 || $1 == *=* || $1 == WATCH ]]; then
+  if [[ $# -eq 0 || $1 == *=* || $1 == WATCH || $1 == -w || $1 == --watch* ]]; then
     _task_run task -g -- "$area" "$@"
   else
     local name=$1; shift
