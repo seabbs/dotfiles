@@ -129,8 +129,10 @@
   job-status       show scheduled job status and logs
   sync-repos       fetch and fast-forward all repos
 
-  SHELL: GITHUB INBOX
+  SHELL: GITHUB
   ----------------------------------------------------------------
+  ghdash         the dashboard in this terminal, all repos
+  ghdash .       this repo; or a name: ghdash EpiNow2
   inbox          go through notifications (I in gh dash)
                  Enter open  Tab select  C-d mark read
                  C-x mark all bots read  C-o browser
