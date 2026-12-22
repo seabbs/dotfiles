@@ -1125,3 +1125,28 @@ mtmux() {
   echo "Commands: proj <name> [branch],"
   echo "  agent [name] [worktree], agent-to-proj"
 }
+
+# Your GitHub notifications with the bots sorted out from the people.
+# Usage: inbox          go through them: open, mark read, clear the bots
+#        inbox list     print them, bots left out
+#        inbox asks     only what your bot is asking you
+#        inbox bots     what "clear" would mark read
+#        inbox clear    mark the bots' read, never a question to you
+#        inbox people   who is waiting on you, read or not
+inbox() {
+  local s="$CODE_DIR/seabbs/dotfiles/scripts"
+  case "${1:-}" in
+    "") "$s/gh-notify.sh" --ui ;;
+    list) "$s/gh-notify.sh" ;;
+    asks) "$s/gh-notify.sh" --asks ;;
+    bots) "$s/gh-notify.sh" --muted ;;
+    clear) "$s/gh-notify.sh" --read ;;
+    people) "$s/triage.sh" --people ;;
+    *) echo "Usage: inbox [list|asks|bots|clear|people]" >&2; return 2 ;;
+  esac
+}
+(( $+functions[compdef] )) && {
+  _inbox() { compadd list asks bots clear people }
+  compdef _inbox inbox
+}
+true

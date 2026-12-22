@@ -129,6 +129,15 @@
   job-status       show scheduled job status and logs
   sync-repos       fetch and fast-forward all repos
 
+  SHELL: GITHUB INBOX
+  ----------------------------------------------------------------
+  inbox          go through notifications (I in gh dash)
+                 Enter open  Tab select  C-d mark read
+                 C-x mark all bots read  C-o browser
+  inbox clear    mark the bots' read; bots lists them first
+  inbox asks     what your bot is asking you
+  inbox people   who is waiting on you, read or not
+
   SHELL: AI COMMANDS
   ----------------------------------------------------------------
   ai             direct CLI agent (no tmux)

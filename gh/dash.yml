@@ -127,6 +127,10 @@ keybindings:
           name: talking to you
           command: >
             ~/code/seabbs/dotfiles/scripts/triage.sh --people $GHD_REPO
+        - key: I
+          name: inbox
+          command: >
+            ~/code/seabbs/dotfiles/scripts/gh-notify.sh --ui
     prs:
         - key: S
           name: open PR session
