@@ -164,6 +164,8 @@
   p          open project for selected repo
   a          open agent for selected repo
   D          review PR in nvim (again to resume); then <leader>v for the menu
+  Enter      read it in full, with comments (q to come back)
+  p / P      preview: show or hide / move right or below
   T          people talking to you (this repo only, in prefix g)
   E          open PR or issue in nvim; a repo not here is cloned first
   C          read PR in tuicr (in the popup; q to come back)
