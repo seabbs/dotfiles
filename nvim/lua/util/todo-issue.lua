@@ -304,9 +304,9 @@ function M.list_unlinked()
   vim.notify(("%d unlinked TODOs"):format(#items))
 end
 
--- @-mention every unlinked TODO into Claude Code, for triage in bulk rather
--- than one keypress at a time. Claude gets the real file/line refs, so it can
--- read surrounding code instead of working from a pasted excerpt.
+-- Send every unlinked TODO into the active AI CLI via sidekick.nvim, for triage
+-- in bulk rather than one keypress at a time. The agent gets the real file/line
+-- refs so it can read surrounding code instead of working from a pasted excerpt.
 function M.send_to_claude()
   M.list_unlinked()
   local items = vim.fn.getqflist()
@@ -314,29 +314,46 @@ function M.send_to_claude()
     return
   end
 
-  local ok, claude = pcall(require, "claudecode")
+  local ok, sidekick_cli = pcall(require, "sidekick.cli")
   if not ok then
-    vim.notify("claudecode.nvim not available", vim.log.levels.ERROR)
+    vim.notify("sidekick.nvim not available", vim.log.levels.ERROR)
     return
   end
 
+  local refs = {}
+  local cwd = vim.fn.getcwd() .. "/"
   for _, item in ipairs(items) do
     local name = vim.api.nvim_buf_get_name(item.bufnr)
     if name ~= "" then
-      -- send_at_mention takes 0-indexed lines.
-      claude.send_at_mention(name, item.lnum - 1, item.lnum - 1, "TodoIssue")
+      if name:sub(1, #cwd) == cwd then
+        name = name:sub(#cwd + 1)
+      end
+      table.insert(refs, ("@%s#L%d"):format(name, item.lnum))
     end
   end
 
-  -- The instruction itself still has to be typed or pasted; put it on the
-  -- clipboard so it is one paste away in the Claude terminal.
-  vim.fn.setreg(
-    "+",
-    "Triage these TODO comments into GitHub issues. Group duplicates, "
-      .. "drop anything stale or already done, and for each issue you "
-      .. "create rewrite the comment in place as `KEYWORD(#N):`."
-  )
-  vim.notify(("Sent %d TODOs to Claude (prompt copied)"):format(#items))
+  local prompt = "Triage these TODO comments into GitHub issues. Group duplicates, "
+    .. "drop anything stale or already done, and for each issue you "
+    .. "create rewrite the comment in place as `KEYWORD(#N):`."
+  vim.fn.setreg("+", prompt)
+
+  local tool = vim.env.AGENT_CLI_DEV_TOOL
+  if not tool or tool == "" then
+    tool = "claude"
+  end
+  local st_ok, State = pcall(require, "sidekick.cli.state")
+  if st_ok then
+    local attached = State.get({ attached = true, cwd = true })
+    if attached[1] and attached[1].tool then
+      tool = attached[1].tool.name
+    end
+  end
+
+  sidekick_cli.send({
+    name = tool,
+    msg = table.concat(refs, "\n") .. "\n\n" .. prompt,
+  })
+  vim.notify(("Sent %d TODOs to %s"):format(#items, tool))
 end
 
 return M

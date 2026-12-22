@@ -1,0 +1,46 @@
+{
+  "session-tracker": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "~/code/seabbs/dotfiles/scripts/agent-session-track.sh agy SessionStart"
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "~/code/seabbs/dotfiles/scripts/agent-session-track.sh agy PreInvocation"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/code/seabbs/dotfiles/scripts/agent-session-track.sh agy PostToolUse"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "~/code/seabbs/dotfiles/scripts/agent-session-track.sh agy Stop"
+      }
+    ]
+  },
+  "pre-tool-guards": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command|invoke_subagent|run_workflow",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "~/code/seabbs/dotfiles/scripts/agy-pre-tool-guard.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
