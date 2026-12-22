@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Open a GitHub PR in octo.nvim from gh-dash.
-# Usage: octo-review.sh <owner/repo> <pr-number> [repo-path] [review]
+# Usage: octo-review.sh <owner/repo> <number> [repo-path] [review|issue]
 #
 # With "review" as the fourth argument it goes straight into octo's review
 # mode -- the changed-files panel and the diff, ready for inline comments --
@@ -8,14 +8,15 @@
 # review on GitHub straight away, which only you can see until you submit it
 # or throw it away with `Octo review discard`.
 #
+# With "issue" the number is an issue, and opens in octo's issue buffer.
+#
 # Companion to tuicr-review.sh, not a replacement: tuicr (C) is for reading
 # the diff, octo (E) is for editing PR metadata and threading comments.
 #
 # octo resolves the forge repo from the git remote of the directory nvim
 # starts in, so it needs a clone. gh-dash passes {{.RepoPath}} from its
-# repoPaths mapping, which is empty for repos outside the mapped orgs; those
-# fall back to a cached clone. The cache is shared with tuicr-review.sh so a
-# repo is only ever cloned once.
+# repoPaths mapping; without one, repo-path.sh finds the clone or makes it in
+# the folder it belongs in.
 #
 # Unlike tuicr, this opens a tmux window rather than taking over the gh-dash
 # popup: an editor session should outlive the popup it was launched from, and
@@ -27,7 +28,7 @@ REPO="${1:-}"
 PR="${2:-}"
 REPO_PATH="${3:-}"
 MODE="${4:-edit}"
-CACHE_DIR="$HOME/.cache/tuicr-review"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
 if [ -z "$REPO" ] || [ -z "$PR" ]; then
   echo "Usage: octo-review.sh <owner/repo> <pr-number> [repo-path]" >&2
@@ -39,15 +40,8 @@ REPO_PATH="${REPO_PATH/#\~/$HOME}"
 
 if [ -n "$REPO_PATH" ] && [ -d "$REPO_PATH/.git" ]; then
   target="$REPO_PATH"
-  local_checkout=true
 else
-  local_checkout=false
-  target="$CACHE_DIR/$REPO"
-  if [ ! -d "$target/.git" ]; then
-    echo "No local checkout for $REPO; cloning to $target..."
-    mkdir -p "$(dirname "$target")"
-    gh repo clone "$REPO" "$target" -- --filter=blob:none
-  fi
+  target="$("$HERE/repo-path.sh" "$REPO")" || exit 1
 fi
 
 # No -c ":silent": a failing Octo command should say so rather than leave an
@@ -62,6 +56,9 @@ cmds=(-c "Octo pr edit $PR")
 if [ "$MODE" = "review" ]; then
   cmds+=(-c "OctoReviewWhenReady")
   name="review-$PR"
+elif [ "$MODE" = "issue" ]; then
+  cmds=(-c "Octo issue edit $PR")
+  name="issue-$PR"
 fi
 
 if [ -n "${TMUX:-}" ]; then
@@ -74,10 +71,9 @@ if [ -n "${TMUX:-}" ]; then
     quoted="$quoted $(printf '%q' "$arg")"
   done
   # The project's own session, named as prsesh and the sessionizer name it
-  # (tmux turns '.' into '_'), started if need be. A repo that is only a
-  # cached clone is not a project here, so it opens in the session you are in.
+  # (tmux turns '.' into '_'), started if need be.
   session=$(printf '%s' "${REPO##*/}" | sed 's/[^a-zA-Z0-9_-]/_/g')
-  if $local_checkout && ! tmux has-session -t "=$session" 2>/dev/null; then
+  if ! tmux has-session -t "=$session" 2>/dev/null; then
     tmuxinator start project "$session" "$target" --no-attach >/dev/null \
       || echo "Could not start a session for $REPO, opening here." >&2
   fi

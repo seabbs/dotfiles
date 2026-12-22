@@ -1,11 +1,13 @@
 #!/bin/bash
-# tmux status segment: your cluster jobs as running, waiting and failed today.
+# tmux status segment: how much of the cluster's CPU is taken, then your jobs
+# as running, waiting and failed today.
 # Prints the last answer at once and renews it in the background every 10
 # minutes. hpc-brief.py holds the same limit, so the cluster is asked no more
-# often than that whatever calls this. Silent without the taskfiles repo or
-# with no jobs.
+# often than that whatever calls this. Silent without the taskfiles repo.
 OUT="$HOME/.cache/taskfiles/hpc/line"
-[ -s "$OUT" ] && printf '#[fg=#7dcfff]%s#[default]  ' "$(cat "$OUT")"
+# The share is dimmed, as the other machines' load is.
+[ -s "$OUT" ] && printf '#[fg=#7dcfff]%s#[default]  ' "$(sed -E \
+  's/ ([0-9]+%)/ #[fg=#6e738d]\1#[fg=#7dcfff]/' "$OUT")"
 
 mtime=$(stat -f %m "$OUT" 2>/dev/null || stat -c %Y "$OUT" 2>/dev/null \
   || echo 0)

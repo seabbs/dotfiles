@@ -367,7 +367,7 @@ proj() {
     project="home"
     project_root="$CODE_DIR"
   else
-    project_path=$(_find_project "$input")
+    project_path=$(_find_or_clone "$input")
     if [[ $? -ne 0 ]]; then
       return 1
     fi
@@ -445,12 +445,9 @@ prsesh() {
     return $?
   fi
 
-  # Resolve the local repo checkout
+  # Resolve the local repo checkout, cloned if it is not here yet
   local project_path
-  project_path=$(_find_project "$repo")
-  if [[ $? -ne 0 ]]; then
-    return 1
-  fi
+  project_path=$(_find_or_clone "$repo") || return 1
   local root="$CODE_DIR/$project_path"
 
   # Look up the PR branch name
@@ -531,12 +528,9 @@ issuesesh() {
     return 1
   fi
 
-  # Resolve the local repo checkout
+  # Resolve the local repo checkout, cloned if it is not here yet
   local project_path
-  project_path=$(_find_project "$repo")
-  if [[ $? -ne 0 ]]; then
-    return 1
-  fi
+  project_path=$(_find_or_clone "$repo") || return 1
   local root="$CODE_DIR/$project_path"
 
   # Reuse an existing linked branch, else create one on GitHub
@@ -673,6 +667,18 @@ feat-list() {
 # Project discovery
 # =============================================================================
 
+# As _find_project, but an owner/repo that is not here is cloned into the
+# folder it belongs in (repo-path.sh).
+_find_or_clone() {
+  local found
+  if [[ "$1" == */* && ! -d "$CODE_DIR/$1" ]]; then
+    found=$("$CODE_DIR/seabbs/dotfiles/scripts/repo-path.sh" "$1") || return 1
+    echo "${found#$CODE_DIR/}"
+  else
+    _find_project "$1"
+  fi
+}
+
 # Find a project by partial name match
 # Searches ~/code/{org}/ subdirectories (two levels deep)
 # Returns org/project path so $CODE_DIR/$result works
@@ -804,7 +810,7 @@ agent() {
   if [[ -n "$input" && -n "$worktree" ]]; then
     # agent <project> <worktree> - go to project and create/use worktree
     local project_path
-    project_path=$(_find_project "$input")
+    project_path=$(_find_or_clone "$input")
     if [[ $? -ne 0 ]]; then
       return 1
     fi
@@ -835,7 +841,7 @@ agent() {
     else
       # Try to find project by partial name
       local project_path
-      project_path=$(_find_project "$input")
+      project_path=$(_find_or_clone "$input")
       if [[ $? -ne 0 ]]; then
         return 1
       fi

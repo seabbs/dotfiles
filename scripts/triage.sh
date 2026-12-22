@@ -14,6 +14,8 @@
 #   prefix + y         the popup (tmux)
 #   triage.sh          the same list, printed
 #   triage.sh --list   rows only, for the popup to reload
+#   triage.sh --people [R]     only people talking to you, in one repo or all:
+#                              fast, and what T opens inside gh dash
 #   triage.sh --ask R N TEXT   post the ask, which is what C-b does
 #
 # The sorting is deliberately mechanical and fast. Who caused a thing,
@@ -32,7 +34,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 NOTIFY="$HERE/gh-notify.sh"
 OCTO="$HERE/octo-review.sh"
 TUICR="$HERE/tuicr-review.sh"
-CODE_DIR="${CODE_DIR:-$HOME/code}"
+PEOPLE="$HERE/gh-people.sh"
 OWNER="${TRIAGE_OWNER:-seabbs}"
 BOT="${TRIAGE_BOT:-seabbs-bot}"
 
@@ -72,6 +74,21 @@ line_for() {
   printf '%-4s %-13.13s %-28.28s %.52s' "$1" "$2" "$3" "$4"
 }
 
+# People waiting on you, from gh-people.sh. The last column is its key, which
+# is what dismissing a row needs. $1=repo or empty, $2=kinds to show.
+people_rows() {
+  local kind who repo number title type at key now age
+  now=$(date +%s)
+  while IFS=$'\t' read -r kind who repo number title type at key; do
+    [ -n "$repo" ] || continue
+    case " $2 " in *" $kind "*) ;; *) continue ;; esac
+    age=$(( (now - at) / 3600 ))
+    if [ "$age" -lt 24 ]; then age="${age}h"; else age="$((age / 24))d"; fi
+    row "$(line_for "$kind" "$who" "$repo" "$(printf '%3s' "$age") $title")" \
+      "$type" "$repo" "$number" "$key"
+  done < <("$PEOPLE" ${1:+--repo "$1"} 2>/dev/null)
+}
+
 list_rows() {
   local notify kind who reason repo number title thread itype author
   local seen=""
@@ -98,7 +115,18 @@ list_rows() {
   done <<< "$notify"
 
   # 2. A person said something: on your threads, the bot's, or one you are
-  #    in. No search finds these unless they typed your name.
+  #    in. gh-people.sh finds the open threads, read or not, and the inbox
+  #    adds anything said on closed ones.
+  local people ref
+  people="$(people_rows "" "@YOU SAID")"
+  if [ -n "$people" ]; then
+    while IFS=$'\t' read -r title itype repo number thread; do
+      ref="$repo#$number"
+      case " $seen " in *" $ref "*) continue ;; esac
+      row "$title" "$itype" "$repo" "$number" "$thread"
+      seen="$seen $ref"
+    done <<< "$people"
+  fi
   while IFS=$'\037' read -r kind who reason repo number title thread \
     itype; do
     [ "$kind" = "keep" ] && [ -n "$number" ] || continue
@@ -164,28 +192,11 @@ list_rows() {
   fi
 }
 
-repo_path() {
-  local p="$CODE_DIR/$1"
-  [ -d "$p/.git" ] && printf '%s' "$p"
-}
-
 open_item() {
-  local type="$1" repo="$2" number="$3" path
+  local type="$1" repo="$2" number="$3" mode=review
   [ -n "$repo" ] && [ -n "$number" ] || return 0
-  path="$(repo_path "$repo")"
-  if [ "$type" = "issue" ]; then
-    # octo-review.sh is PR-only, so an issue opens its own buffer.
-    local target="${path:-$CODE_DIR/$repo}"
-    [ -d "$target/.git" ] || target="$HOME"
-    if [ -n "${TMUX:-}" ]; then
-      tmux new-window -c "$target" -n "issue-$number" \
-        "nvim -c 'Octo issue edit $number'"
-    else
-      (cd "$target" && exec nvim -c "Octo issue edit $number")
-    fi
-    return 0
-  fi
-  exec "$OCTO" "$repo" "$number" "$path" review
+  [ "$type" = "issue" ] && mode=issue
+  exec "$OCTO" "$repo" "$number" "" "$mode"
 }
 
 # Hand the thread to seabbs-bot. Nothing clever: the comment is posted as
@@ -217,14 +228,17 @@ dispatch_agent() {
   if [ "$type" = "pr" ] && [ -n "$number" ]; then
     exec zsh -ic "prsesh $repo $number"
   fi
-  exec zsh -ic "agent ${repo##*/}"
+  exec zsh -ic "agent $repo"
 }
 
 case "${1:-}" in
   --list) list_rows; exit 0 ;;
   --dismiss)
-    # Mark the notification read. Only rows that came from the inbox carry
-    # a thread, so this quietly does nothing for the rest.
+    # A row from gh-people.sh is hidden until someone says more. One from the
+    # inbox is marked read. The rest carry neither, so nothing happens.
+    case "${2:-}" in
+      said:*) "$PEOPLE" --dismiss "$2"; exit 0 ;;
+    esac
     [ -n "${2:-}" ] && gh api -X PATCH "notifications/threads/$2" \
       >/dev/null 2>&1
     exit 0 ;;
@@ -235,9 +249,23 @@ case "${1:-}" in
     exit 0 ;;
 esac
 
-rows="$(list_rows)"
+LIST="--list"
+LABEL=" needs you "
+SCOPE=""
+KINDS="@YOU REV SAID NEW"
+case "${1:-}" in
+  --people-list) people_rows "${2:-}" "$KINDS"; exit 0 ;;
+  --people)
+    SCOPE="${2:-}"
+    LIST="--people-list $SCOPE"
+    LABEL=" talking to you${SCOPE:+ in $SCOPE} "
+    rows="$(people_rows "$SCOPE" "$KINDS")" ;;
+  *) rows="$(list_rows)" ;;
+esac
 if [ -z "$(printf '%s' "$rows" | tr -d '[:space:]')" ]; then
-  echo "nothing waiting on you"
+  echo "nothing waiting on you${SCOPE:+ in $SCOPE}"
+  # Inside gh dash the screen comes straight back, so give it time to be read.
+  [ -n "${GHD_CLIENT:-}" ] && { read -r -t 3 -n 1 _ || true; }
   exit 0
 fi
 
@@ -252,11 +280,11 @@ fi
 SELF="$(printf '%q' "$0")"
 
 sel="$(fzf --ansi --no-sort --delimiter='\t' --with-nth=1 \
-  --border-label ' needs you ' --prompt '  ' \
+  --border-label "$LABEL" --prompt '  ' \
   --header \
     'Enter=octo  C-t=tuicr  C-a=agent  C-b=ask bot  C-d=dismiss  C-r=reload' \
-  --bind "ctrl-d:execute-silent($SELF --dismiss {5})+reload($SELF --list)" \
-  --bind "ctrl-r:reload($SELF --list)" \
+  --bind "ctrl-d:execute-silent($SELF --dismiss {5})+reload($SELF $LIST)" \
+  --bind "ctrl-r:reload($SELF $LIST)" \
   --expect=ctrl-t,ctrl-a,ctrl-b <<< "$rows")"
 
 key="$(sed -n '1p' <<< "$sel")"
@@ -270,7 +298,7 @@ IFS=$'\037' read -r _ type repo number _ <<< "${line//$'\t'/$'\037'}"
 [ -n "$repo" ] || exit 0
 
 case "$key" in
-  ctrl-t) exec "$TUICR" "$repo" "$number" "$(repo_path "$repo")" ;;
+  ctrl-t) exec "$TUICR" "$repo" "$number" ;;
   ctrl-a) dispatch_agent "$type" "$repo" "$number" ;;
   ctrl-b)
     # Still inside the popup: fzf has gone, so the prompt gets the whole

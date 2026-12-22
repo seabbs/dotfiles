@@ -16,12 +16,16 @@ HUB=archie
 THROTTLE=10
 # Sent over rather than run from archie's checkout, which may be older.
 S="$HOME/code/seabbs/dotfiles/scripts/agent-sessions.sh"
+L="$HOME/code/seabbs/dotfiles/scripts/load-status.sh"
 SC="$HOME/.agent/archie-status"           # status segment cache
+LC="$HOME/.agent/archie-load"             # its load, from the same poll
 FC="$HOME/.cache/sessionizer"             # finder caches (sessions/agents)
 mkdir -p "$(dirname "$SC")" "$FC" 2>/dev/null
 
 # Print the last-known status immediately, labelled so it is clearly archie.
-[ -s "$SC" ] && printf '#[fg=#f5a97f]archie#[default] %s ' "$(cat "$SC")"
+{ [ -s "$SC" ] || [ -s "$LC" ]; } && \
+  printf '#[fg=#f5a97f]archie#[default] %s %s ' \
+    "$(cat "$LC" 2>/dev/null)" "$(cat "$SC" 2>/dev/null)"
 
 # Throttle: only poll archie if the status cache is older than THROTTLE seconds.
 now=$(date +%s)
@@ -42,6 +46,8 @@ if mkdir "$SC.lock" 2>/dev/null; then
     t=$$
     ssh "${SSH_OPTS[@]}" "$HUB" "bash -s -- --status" <"$S" \
       >"$SC.$t" 2>/dev/null && mv "$SC.$t" "$SC"
+    ssh "${SSH_OPTS[@]}" "$HUB" "bash -s" <"$L" \
+      >"$LC.$t" 2>/dev/null && mv "$LC.$t" "$LC"
     ssh "${SSH_OPTS[@]}" "$HUB" \
       "tmux list-sessions -F '#{session_activity}|#{session_name}|#{@hub}'" \
       >"$FC/$HUB-sessions.$t" 2>/dev/null \
@@ -49,7 +55,7 @@ if mkdir "$SC.lock" 2>/dev/null; then
     ssh "${SSH_OPTS[@]}" "$HUB" "bash -s -- --list" <"$S" \
       >"$FC/$HUB-agents-all.$t" 2>/dev/null \
       && mv "$FC/$HUB-agents-all.$t" "$FC/$HUB-agents-all"
-    rm -f "$SC.$t" "$FC/$HUB-sessions.$t" "$FC/$HUB-agents-all.$t"
+    rm -f "$SC.$t" "$LC.$t" "$FC/$HUB-sessions.$t" "$FC/$HUB-agents-all.$t"
     rmdir "$SC.lock"
   ) >/dev/null 2>&1 &
 fi

@@ -119,6 +119,14 @@ keybindings:
           name: new issue
           command: >
             EDITOR=nvim gh issue create --repo {{.RepoName}}
+        # The threads where a person spoke last, on your things, the bot's or
+        # ones you are in. No tab can do this: GitHub search knows who took
+        # part, not who spoke last. GHD_REPO is set by prefix g, so there it
+        # is only this repo.
+        - key: T
+          name: talking to you
+          command: >
+            ~/code/seabbs/dotfiles/scripts/triage.sh --people $GHD_REPO
     prs:
         - key: S
           name: open PR session
@@ -177,6 +185,11 @@ keybindings:
         - key: S
           name: open issue session
           command: zsh -ic "issuesesh {{.RepoName}} {{.IssueNumber}}"
+        - key: E
+          name: open issue (octo)
+          command: >
+            ~/code/seabbs/dotfiles/scripts/octo-review.sh
+            {{.RepoName}} {{.IssueNumber}} "{{.RepoPath}}" issue
         - key: a
           name: open agent
           command: zsh -ic "agent {{.RepoName}}"
