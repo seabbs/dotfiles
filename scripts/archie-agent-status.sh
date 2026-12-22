@@ -14,7 +14,8 @@
 
 HUB=archie
 THROTTLE=10
-R='~/code/seabbs/dotfiles/scripts/agent-sessions.sh'
+# Sent over rather than run from archie's checkout, which may be older.
+S="$HOME/code/seabbs/dotfiles/scripts/agent-sessions.sh"
 SC="$HOME/.agent/archie-status"           # status segment cache
 FC="$HOME/.cache/sessionizer"             # finder caches (sessions/agents)
 mkdir -p "$(dirname "$SC")" "$FC" 2>/dev/null
@@ -39,13 +40,13 @@ SSH_OPTS=(-o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2
 if mkdir "$SC.lock" 2>/dev/null; then
   (
     t=$$
-    ssh "${SSH_OPTS[@]}" "$HUB" "$R --status" \
+    ssh "${SSH_OPTS[@]}" "$HUB" "bash -s -- --status" <"$S" \
       >"$SC.$t" 2>/dev/null && mv "$SC.$t" "$SC"
     ssh "${SSH_OPTS[@]}" "$HUB" \
       "tmux list-sessions -F '#{session_activity}|#{session_name}|#{@hub}'" \
       >"$FC/$HUB-sessions.$t" 2>/dev/null \
       && mv "$FC/$HUB-sessions.$t" "$FC/$HUB-sessions"
-    ssh "${SSH_OPTS[@]}" "$HUB" "$R --list" \
+    ssh "${SSH_OPTS[@]}" "$HUB" "bash -s -- --list" <"$S" \
       >"$FC/$HUB-agents-all.$t" 2>/dev/null \
       && mv "$FC/$HUB-agents-all.$t" "$FC/$HUB-agents-all"
     rm -f "$SC.$t" "$FC/$HUB-sessions.$t" "$FC/$HUB-agents-all.$t"

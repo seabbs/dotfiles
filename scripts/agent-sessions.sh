@@ -1,5 +1,7 @@
 #!/bin/bash
-# agent-sessions.sh — tmux popup: list and switch to AI CLI agent sessions
+# agent-sessions.sh — tmux popup: watch, answer and switch to AI CLI agents
+# The list puts agents that need you first and refreshes itself. Beside it is
+# the selected agent's live screen, its branch and what you last asked it.
 # Reads state from ~/.agent/session-monitor/
 #
 # Usage:
@@ -9,6 +11,10 @@
 #   agent-sessions.sh --status   tmux status bar segment
 #   agent-sessions.sh --clean    remove stale entries
 #   agent-sessions.sh --switch ID  switch to session by ID
+#   agent-sessions.sh --peek ID    facts and current screen of a session
+#   agent-sessions.sh --send ID B64  type a base64 message into a session
+#
+# --list takes a filter: a state, "needs" (your move) or "live" (not stale).
 
 STATUS_DIR="$HOME/.agent/session-monitor"
 
@@ -25,7 +31,9 @@ self_host() { printf '%s' "$SELF_HOST"; }
 CACHE_DIR="$HOME/.cache/sessionizer"
 mkdir -p "$CACHE_DIR" 2>/dev/null
 remote_cached() {
-  local host="$1" key="$2" cmd="$3"
+  # The script is sent over rather than run from the host's own checkout, so
+  # both ends always speak the same version.
+  local host="$1" key="$2"; shift 2
   local cache="$CACHE_DIR/$host-$key" lock
   [ -f "$cache" ] && cat "$cache"
   lock="$cache.lock"
@@ -41,7 +49,7 @@ remote_cached() {
     # Bound the refresh: a degraded link must not hang holding the lock and
     # block every later refresh. ServerAlive kills a dead connection quickly.
     ( ssh -o ConnectTimeout=8 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 \
-        "$host" "$cmd" >"$cache.tmp" 2>/dev/null && mv "$cache.tmp" "$cache"
+        "$host" "bash -s -- $*" <"$0" >"$cache.tmp" 2>/dev/null && mv "$cache.tmp" "$cache"
       rm -f "$cache.tmp"; rmdir "$lock" ) >/dev/null 2>&1 &
   fi
 }
@@ -65,10 +73,28 @@ list_hosts() {
   fi
   for h in $(remote_hubs); do
     if [ "$scope" = "all" ] || [ "$scope" = "$h" ]; then
-      remote_cached "$h" "agents-${filter:-all}" "$RA --list $filter" \
+      remote_cached "$h" "agents-${filter:-all}" --list $filter \
         | sed "s/^/[$h] /"
     fi
   done
+}
+
+# What a recorded state means now. The record is only as good as the last hook
+# that fired: an agent killed mid-turn says "running" for ever, so a pane that
+# has gone, or silence for RUN_MAX while running (12h, longer than any one
+# tool call should take) or a day otherwise, is stale.
+RUN_MAX="${AGENT_RUN_MAX:-43200}"
+real_state() {  # state age pane panes
+  if [ -n "$3" ] && [ -n "$4" ] \
+      && ! printf '%s\n' "$4" | grep -qxF -- "$3"; then
+    echo stale
+  elif [ "$1" = running ] && [ "$2" -gt "$RUN_MAX" ]; then
+    echo stale
+  elif [ "$1" != running ] && [ "$2" -gt 86400 ]; then
+    echo stale
+  else
+    echo "$1"
+  fi
 }
 
 clean_stale() {
@@ -81,7 +107,7 @@ clean_stale() {
   while IFS=$'\t' read -r filepath pane; do
     [ -z "$pane" ] && continue
     if ! printf '%s\n' "$panes" \
-        | grep -qF "$pane"; then
+        | grep -qxF -- "$pane"; then
       rm -f "$filepath"
     fi
   done < <(
@@ -102,28 +128,23 @@ list_sessions() {
   # Single jq call reads every session file in one fork.
   jq -r '[input_filename, .state, .project, .tmux_session,
           .tmux_window, .updated,
-          .tmux_pane // "", .agent // "claude"] | @tsv' "${files[@]}" |
-  while IFS=$'\t' read -r filepath state project ts tw updated pane_id agent; do
+          .tmux_pane // "", .agent // "claude"]
+         | map(tostring | gsub("[\\t\\n\u001f]"; " ")) | join("\u001f")' \
+    "${files[@]}" |
+  while IFS=$'\037' read -r filepath state project ts tw updated pane_id agent; do
     local sid age age_str
     sid=$(basename "$filepath" .json)
     age=$(( now - updated ))
 
-    # Stale detection: pane gone or idle/waiting over 24h
-    if [ -n "$pane_id" ] && [ -n "$panes" ]; then
-      if ! printf '%s\n' "$panes" \
-          | grep -qF "$pane_id"; then
-        state="stale"
-      fi
-    fi
-    if [ "$age" -gt 86400 ] \
-        && [ "$state" != "running" ]; then
-      state="stale"
-    fi
+    state=$(real_state "$state" "$age" "$pane_id" "$panes")
 
-    # Apply filter
-    if [ -n "$filter" ] && [ "$filter" != "$state" ]; then
-      continue
-    fi
+    case "$filter" in
+      ""|"$state") ;;
+      live) [ "$state" != stale ] || continue ;;
+      needs)
+        case "$state" in permission|waiting|idle) ;; *) continue ;; esac ;;
+      *) continue ;;
+    esac
 
     # State indicator
     local icon
@@ -141,8 +162,10 @@ list_sessions() {
       age_str="${age}s"
     elif [ "$age" -lt 3600 ]; then
       age_str="$(( age / 60 ))m"
-    else
+    elif [ "$age" -lt 172800 ]; then
       age_str="$(( age / 3600 ))h"
+    else
+      age_str="$(( age / 86400 ))d"
     fi
 
     # Tmux location
@@ -156,17 +179,18 @@ list_sessions() {
     case "$agent" in
       claude) agent_label="C" ;;
       gemini) agent_label="G" ;;
+      agy)    agent_label="A" ;;
       *)      agent_label="?" ;;
     esac
 
-    # Sort: permission > running > waiting > idle > stale
+    # Sort: your move first (permission > waiting > idle) > running > stale
     # Within same state, sort by recency (most recent first)
     local sort_key
     case "$state" in
       permission) sort_key=1 ;;
-      running)    sort_key=2 ;;
-      waiting)    sort_key=3 ;;
-      idle)       sort_key=4 ;;
+      waiting)    sort_key=2 ;;
+      idle)       sort_key=3 ;;
+      running)    sort_key=4 ;;
       stale)      sort_key=5 ;;
       *)          sort_key=9 ;;
     esac
@@ -174,7 +198,7 @@ list_sessions() {
     # Pad updated to fixed width for secondary sort (descending)
     local inv_updated=$(( 9999999999 - updated ))
 
-    printf "%d\t%010d\t%s [%s] %-10s\t%-20s\t%-15s\t%s\t%s\n" \
+    printf "%d\t%010d\t%s [%s] %-10s\t%-26.26s\t%-15s\t%s\t%s\n" \
       "$sort_key" "$inv_updated" "$icon" "$agent_label" "$state" \
       "$project" "$location" "$age_str" "$sid"
   done | sort -t$'\t' -k1,1n -k2,2n | cut -f3-
@@ -223,14 +247,8 @@ status_bar() {
   panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)
   local total=0 running=0 permission=0 waiting=0 idle=0
   while IFS=$'\t' read -r state updated pane_id; do
-    local age=$(( now - updated ))
-    # Skip stale: pane gone or stale over 24h
-    if [ -n "$pane_id" ] && [ -n "$panes" ]; then
-      printf '%s\n' "$panes" \
-        | grep -qF "$pane_id" || continue
-    fi
-    [ "$age" -gt 86400 ] \
-      && [ "$state" != "running" ] && continue
+    state=$(real_state "$state" $(( now - updated )) "$pane_id" "$panes")
+    [ "$state" = stale ] && continue
     total=$(( total + 1 ))
     case "$state" in
       running)    running=$(( running + 1 )) ;;
@@ -271,32 +289,155 @@ purge_stale() {
   local now panes count=0
   now=$(date +%s)
   panes=$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)
-  while IFS=$'\t' read -r filepath pane state updated; do
-    local age=$(( now - updated )) remove=false
-    # Pane gone
-    if [ -n "$pane" ] && [ -n "$panes" ]; then
-      printf '%s\n' "$panes" \
-        | grep -qF "$pane" || remove=true
-    fi
-    # Idle/waiting over 24h
-    if [ "$age" -gt 86400 ] \
-        && [ "$state" != "running" ]; then
-      remove=true
-    fi
-    if [ "$remove" = true ]; then
+  while IFS=$'\037' read -r filepath pane state updated; do
+    if [ "$(real_state "$state" $(( now - updated )) "$pane" "$panes")" \
+        = stale ]; then
       rm -f "$filepath"
       count=$(( count + 1 ))
     fi
   done < <(
     jq -r '[input_filename, .tmux_pane // "",
-            .state, .updated] | @tsv' "${files[@]}"
+            .state, .updated]
+           | map(tostring) | join("\u001f")' "${files[@]}"
   )
   printf "Purged %d stale session(s)\n" "$count"
 }
 
+# Facts about a session, then its screen as it is now.
+peek() {
+  local f="$STATUS_DIR/$1.json" pane cwd state updated now shown
+  [ -f "$f" ] || { echo "This session has ended."; return; }
+  IFS=$'\037' read -r pane cwd state updated < <(
+    jq -r '[.tmux_pane // "", .cwd, .state, .updated]
+           | map(tostring) | join("\u001f")' "$f"
+  )
+  now=$(date +%s)
+  shown=$(real_state "$state" $(( now - updated )) "$pane" \
+    "$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)")
+  case "$shown" in
+    permission) shown="wants your permission" ;;
+    waiting|idle) shown="has finished, your move" ;;
+    stale) shown="stale: its pane has gone or it has been silent for long" ;;
+  esac
+  printf '\033[1m%s\033[0m  %s\n' "$shown" "${cwd/#$HOME/~}"
+  local branch dirty asked log
+  branch=$(git -C "$cwd" branch --show-current 2>/dev/null)
+  if [ -n "$branch" ]; then
+    dirty=$(git --no-optional-locks -C "$cwd" status --porcelain 2>/dev/null \
+      | wc -l | tr -d ' ')
+    printf '\033[2mbranch\033[0m %s' "$branch"
+    [ "$dirty" -gt 0 ] && printf '  \033[33m%s uncommitted\033[0m' "$dirty"
+    printf '\n'
+  fi
+  for log in "$HOME"/.claude/projects/*/"$1".jsonl; do
+    [ -f "$log" ] || continue
+    # The last thing typed: string content that is not a hook or command tag.
+    asked=$(tail -c 3000000 "$log" | jq -rR 'fromjson? | select(
+        .type == "user" and (.isMeta | not) and (.isSidechain | not))
+      | .message.content
+      | if type == "string" then . else
+          (map(select(.type == "text") | .text) | join(" ")) end
+      | select(test("^\\s*(<|\\[Request|This session is being|$)") | not)
+      | gsub("\\s+"; " ") | .[0:300]' 2>/dev/null | tail -n 1)
+    [ -n "$asked" ] && printf '\033[2masked\033[0m  %s\n' "$asked"
+    break
+  done
+  printf '\033[2m────────────────────────────\033[0m\n'
+  [ -n "$pane" ] || { echo "Not in tmux, so there is no screen to show."; return; }
+  # Blank lines below the last output would push it out of the preview.
+  tmux capture-pane -ep -t "$pane" 2>/dev/null \
+    | awk '{ l[NR] = $0; t = $0; gsub(/\033\[[0-9;]*m/, "", t)
+             if (t ~ /[^ ]/) n = NR
+             # Rules drawn for a wider window would wrap over several lines.
+             gsub(/(─)(─)(─)(─)(─)+/, "────", l[NR]) }
+           END { for (i = 1; i <= n; i++) print l[i] }' \
+    | tail -n "${PEEK_LINES:-60}"
+}
+
+# Keep a peek up to date until fzf closes it. One ssh for a remote session.
+watch_peek() {
+  while printf '\033[2J\033[H' && peek "$1"; do sleep 3; done
+}
+
+# Type a message into an agent. Refused unless an agent is there to read it:
+# the same keys would run as a command in a shell, or answer a permission
+# prompt.
+send_to() {
+  local f="$STATUS_DIR/$1.json" text pane state updated shown cmd
+  text=$(printf '%s' "$2" | base64 --decode 2>/dev/null)
+  [ -n "$text" ] || { echo "nothing to send"; return 1; }
+  [ -f "$f" ] || { echo "that session has ended"; return 1; }
+  IFS=$'\037' read -r pane state updated < <(
+    jq -r '[.tmux_pane // "", .state, .updated]
+           | map(tostring) | join("\u001f")' "$f"
+  )
+  [ -n "$pane" ] || { echo "that session is not in tmux"; return 1; }
+  shown=$(real_state "$state" $(( $(date +%s) - updated )) "$pane" \
+    "$(tmux list-panes -a -F '#{pane_id}' 2>/dev/null)")
+  case "$shown" in
+    stale) echo "that session is stale"; return 1 ;;
+    permission) echo "it is asking for permission: open it to answer"
+                return 1 ;;
+  esac
+  cmd=$(tmux display-message -p -t "$pane" '#{pane_current_command}')
+  case "$cmd" in
+    ""|*sh|*vim|less|ssh|mosh*)
+      echo "its pane is running ${cmd:-nothing}, not an agent"; return 1 ;;
+  esac
+  tmux send-keys -t "$pane" -l -- "$text" && sleep 0.3 \
+    && tmux send-keys -t "$pane" Enter && echo "sent"
+}
+
+# The host tag and session id of a picker row.
+row_host() { printf '%s' "$1" | sed -E 's/^\[([^]]+)\].*/\1/'; }
+row_sid() { printf '%s' "$1" | awk -F'\t' '{print $NF}'; }
+
+# Run a sub-command where the session lives.
+on_host() {
+  local host="$1"; shift
+  if [ "$host" = home ]; then "$0" "$@"; else
+    ssh -o ConnectTimeout=8 -o ServerAliveInterval=5 \
+      -o ServerAliveCountMax=2 "$host" "bash -s -- $*" <"$0"
+  fi
+}
+
+ask_and_send() {
+  local text
+  printf '\n  Message for %s (empty cancels)\n\n  > ' \
+    "$(printf '%s' "$1" | cut -f2 | sed 's/ *$//')"
+  IFS= read -r text
+  [ -n "$text" ] || return 0
+  on_host "$(row_host "$1")" --send "$(row_sid "$1")" \
+    "$(printf '%s' "$text" | base64 | tr -d '\n')"
+  sleep 1
+}
+
+FILTER_STATE="$HOME/.cache/agent-filter"
+picker_rows() { list_hosts "$(cat "$FILTER_STATE" 2>/dev/null || echo live)"; }
+
+KEYS1='Enter open  C-s message  C-y needs you  C-o running  C-a live'
+KEYS2='C-x stale  C-d purge stale  C-r host  C-/ hide screen'
+# The header: how things stand, then the keys.
+tally() {
+  list_hosts | awk -F'\t' '
+    $1 ~ /permission|waiting|idle/ { y++ } $1 ~ /running/ { r++ }
+    $1 ~ /stale/ { s++ }
+    END { printf "%d need you · %d running · %d stale\n", y, r, s }'
+  printf '%s\n%s' "$KEYS1" "$KEYS2"
+}
+
 # Sub-commands
 case "${1:-}" in
-  --list)   list_sessions "$2"; exit 0 ;;
+  --list)   list_sessions "${2:-}"; exit 0 ;;
+  --peek)   peek "$2"; exit 0 ;;
+  --watch-peek) watch_peek "$2"; exit 0 ;;
+  --send)   send_to "$2" "$3"; exit $? ;;
+  --row-peek) on_host "$(row_host "$2")" --watch-peek "$(row_sid "$2")"
+              exit 0 ;;
+  --row-send) ask_and_send "$2"; exit 0 ;;
+  --rows)   picker_rows; exit 0 ;;
+  --filter) echo "$2" > "$FILTER_STATE"; exit 0 ;;
+  --tally)  tally; exit 0 ;;
   --list-hosts) list_hosts "$2"; exit 0 ;;
   --cycle-host)
     cur="$(host_scope)"
@@ -307,7 +448,7 @@ case "${1:-}" in
         n="${order[$(( (i + 1) % ${#order[@]} ))]}" && break
     done
     echo "$n" > "$HOST_STATE"
-    printf 'change-prompt(%s ❯ )+reload(%s --list-hosts)' "$n" "$0"
+    printf 'change-prompt(%s ❯ )+reload(%s --rows)' "$n" "$0"
     exit 0
     ;;
   --count)  count_sessions; exit 0 ;;
@@ -318,9 +459,12 @@ case "${1:-}" in
     # cache so the purged entries disappear from the picker immediately.
     purge_stale
     for _h in $(remote_hubs); do
-      ssh "$_h" "$RA --purge" 2>/dev/null
+      ssh "$_h" "bash -s -- --purge" <"$0" 2>/dev/null
       rm -f "$CACHE_DIR/$_h"-agents-* 2>/dev/null
-      ssh "$_h" "$RA --list" >"$CACHE_DIR/$_h-agents-all" 2>/dev/null
+      for _f in "" live; do
+        ssh "$_h" "bash -s -- --list $_f" <"$0" \
+          >"$CACHE_DIR/$_h-agents-${_f:-all}" 2>/dev/null
+      done
     done
     exit 0
     ;;
@@ -336,38 +480,42 @@ esac
 clean_stale
 
 echo all > "$HOST_STATE"
-sessions=$(list_hosts)
+echo live > "$FILTER_STATE"
 
-if [ -z "$sessions" ]; then
+if [ -z "$(list_hosts)" ]; then
   printf "\n  No active agent sessions.\n"
   printf "  Sessions are tracked via CLI agent hooks.\n\n"
   read -r -n 1
   exit 0
 fi
 
-selected=$(printf '%s\n' "$sessions" | fzf \
-  --no-sort \
+# load fires after every reload, so the list renews itself every 5 seconds.
+selected=$(picker_rows | fzf \
+  --no-sort --track \
   --delimiter=$'\t' \
   --with-nth=1..4 \
-  --border-label ' agent sessions ' \
-  --prompt ' all  ' \
-  --header $'C-r host  C-a all  C-p ▲perm  C-o ●run  C-w ◐wait  C-i ○idle  C-x ✗stale  C-d purge' \
+  --border-label ' agents ' \
+  --prompt ' live  ' \
+  --header "$(tally)" \
+  --preview "$0 --row-peek {}" \
+  --preview-window 'right,60%,wrap,follow,<70(down,60%,wrap,follow)' \
   --bind 'tab:down,btab:up' \
+  --bind "load:transform-header($0 --tally)+reload-sync(sleep 5; $0 --rows)" \
+  --bind 'ctrl-/:toggle-preview' \
+  --bind "ctrl-s:execute($0 --row-send {})" \
   --bind "ctrl-r:transform($0 --cycle-host)" \
-  --bind "ctrl-a:change-prompt( all  )+reload($0 --list-hosts)" \
-  --bind "ctrl-p:change-prompt( ▲ perm  )+reload($0 --list-hosts permission)" \
-  --bind "ctrl-o:change-prompt( ● run  )+reload($0 --list-hosts running)" \
-  --bind "ctrl-w:change-prompt( ◐ wait  )+reload($0 --list-hosts waiting)" \
-  --bind "ctrl-i:change-prompt( ○ idle  )+reload($0 --list-hosts idle)" \
-  --bind "ctrl-x:change-prompt( ✗ stale  )+reload($0 --list-hosts stale)" \
-  --bind "ctrl-d:execute-silent($0 --purge)+reload($0 --list-hosts)" \
+  --bind "ctrl-a:execute-silent($0 --filter live)+change-prompt( live  )+reload($0 --rows)" \
+  --bind "ctrl-y:execute-silent($0 --filter needs)+change-prompt( needs you  )+reload($0 --rows)" \
+  --bind "ctrl-o:execute-silent($0 --filter running)+change-prompt( ● run  )+reload($0 --rows)" \
+  --bind "ctrl-x:execute-silent($0 --filter stale)+change-prompt( ✗ stale  )+reload($0 --rows)" \
+  --bind "ctrl-d:execute-silent($0 --purge)+reload($0 --rows)" \
 )
 
 [ -z "$selected" ] && exit 0
 
 # Route by host tag ([home]/[hub]); sid is the last tab-separated field.
-host_tag=$(printf '%s' "$selected" | sed -E 's/^\[([^]]+)\].*/\1/')
-sid=$(printf '%s' "$selected" | awk -F'\t' '{print $NF}')
+host_tag=$(row_host "$selected")
+sid=$(row_sid "$selected")
 if [ "$host_tag" = "home" ]; then
   switch_to "$sid"
 else
