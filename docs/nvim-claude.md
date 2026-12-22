@@ -68,8 +68,23 @@ This is the default for "show me the change".
 **octo.nvim** for the review itself.
 `scripts/octo-review.sh owner/repo N <path> review` opens the PR in a new tmux window and starts a review once the buffer has loaded.
 gh-dash binds it to `E` for editing metadata and `D` for review mode.
-Inside: `<space>ca` adds an inline comment, `<space>sa` adds a suggestion, `]q` and `[q` move between files, `<C-m>` submits as a comment, `<C-a>` approves, `<C-c>` closes the tab.
-Starting a review creates a pending review on GitHub immediately, visible only to you until you submit it or run `Octo review discard`.
+Starting a review creates a pending review on GitHub immediately, visible only to you until you submit or discard it.
+Opening the same PR again resumes it.
+
+The whole route is `prefix G`, `D` on a PR, then the `<leader>v` menu.
+Pause after `<leader>v` and which-key lists it.
+
+| Key | What it does |
+|---|---|
+| `<leader>vx` | mark this file read and go to the next unread one |
+| `<leader>vn`, `<leader>vp` | next unread file, previous file |
+| `]c`, `[c` | next, previous change in the file |
+| `<leader>vc`, `<leader>vs` | comment or suggest here, or on a visual selection (changed lines only) |
+| `<leader>vt` | next comment thread |
+| `<leader>vS` | submit: then `<C-a>` approves, `<C-s>` comments, `<C-r>` requests changes |
+| `<leader>vq` | close and leave it pending; `<leader>vv` carries on |
+| `<leader>vd` | discard it |
+| `<leader>vl` | pick the next PR without leaving nvim: people first, then smallest |
 
 **diffview.nvim** for local branches, through `/show-diff`.
 

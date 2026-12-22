@@ -1,4 +1,21 @@
 return {
+  -- Menu names go to which-key rather than in keys as { "<leader>v", "" }.
+  -- That form makes a real mapping to nothing, which fires when you pause
+  -- and stops the menu from opening.
+  {
+    "folke/which-key.nvim",
+    opts = {
+      spec = {
+        { "<leader>o", group = "octo" },
+        { "<leader>v", group = "review PR", mode = { "n", "x" } },
+        { "<leader>oa", group = "actions" },
+        { "<leader>oc", group = "comment/create" },
+        { "<leader>ot", group = "thread" },
+        { "<leader>og", group = "gist" },
+      },
+    },
+  },
+  {
   "pwntester/octo.nvim",
   dependencies = {
     "nvim-lua/plenary.nvim",
@@ -103,8 +120,9 @@ return {
           list_commits = { lhs = "<space>pc", desc = "list PR commits" },
           list_changed_files = { lhs = "<space>pf", desc = "list PR changed files" },
           show_pr_diff = { lhs = "<space>pd", desc = "show PR diff" },
-          add_reviewer = { lhs = "<space>va", desc = "add reviewer" },
-          remove_reviewer = { lhs = "<space>vd", desc = "remove reviewer request" },
+          -- Not <space>v...: that is the review menu, and these would win.
+          add_reviewer = { lhs = "<space>pr", desc = "add reviewer" },
+          remove_reviewer = { lhs = "<space>pR", desc = "remove reviewer request" },
           close_issue = { lhs = "<space>ic", desc = "close PR" },
           reopen_issue = { lhs = "<space>io", desc = "reopen PR" },
           list_issues = { lhs = "<space>il", desc = "list open issues on same repo" },
@@ -138,8 +156,8 @@ return {
           delete_comment = { lhs = "<space>cd", desc = "delete comment" },
           next_comment = { lhs = "}c", desc = "go to next comment" },
           prev_comment = { lhs = "{c", desc = "go to previous comment" },
-          select_next_entry = { lhs = "]q", desc = "move to previous changed file" },
-          select_prev_entry = { lhs = "[q", desc = "move to next changed file" },
+          select_next_entry = { lhs = "]q", desc = "move to next changed file" },
+          select_prev_entry = { lhs = "[q", desc = "move to previous changed file" },
           close_review_tab = { lhs = "<C-c>", desc = "close review tab" },
           react_hooray = { lhs = "<space>rp", desc = "add/remove 🎉 reaction" },
           react_heart = { lhs = "<space>rh", desc = "add/remove ❤️ reaction" },
@@ -152,7 +170,9 @@ return {
         },
         submit_win = {
           approve_review = { lhs = "<C-a>", desc = "approve review" },
-          comment_review = { lhs = "<C-m>", desc = "comment review" },
+          -- Not <C-m>: terminals send the same byte for it and Enter, so
+          -- Enter in the review summary posted the review.
+          comment_review = { lhs = "<C-s>", desc = "comment review" },
           request_changes = { lhs = "<C-r>", desc = "request changes review" },
           close_review_tab = { lhs = "<C-c>", desc = "close review tab" },
         },
@@ -163,8 +183,8 @@ return {
           toggle_files = { lhs = "<leader>b", desc = "hide/show changed files panel" },
           next_thread = { lhs = "}t", desc = "move to next thread" },
           prev_thread = { lhs = "{t", desc = "move to previous thread" },
-          select_next_entry = { lhs = "]q", desc = "move to previous changed file" },
-          select_prev_entry = { lhs = "[q", desc = "move to next changed file" },
+          select_next_entry = { lhs = "]q", desc = "move to next changed file" },
+          select_prev_entry = { lhs = "[q", desc = "move to previous changed file" },
           close_review_tab = { lhs = "<C-c>", desc = "close review tab" },
           toggle_viewed = { lhs = "<leader><space>", desc = "toggle viewer viewed state" },
           goto_file = { lhs = "gf", desc = "go to file" },
@@ -176,8 +196,8 @@ return {
           refresh_files = { lhs = "R", desc = "refresh changed files panel" },
           focus_files = { lhs = "<leader>e", desc = "move focus to changed file panel" },
           toggle_files = { lhs = "<leader>b", desc = "hide/show changed files panel" },
-          select_next_entry = { lhs = "]q", desc = "move to previous changed file" },
-          select_prev_entry = { lhs = "[q", desc = "move to next changed file" },
+          select_next_entry = { lhs = "]q", desc = "move to next changed file" },
+          select_prev_entry = { lhs = "[q", desc = "move to previous changed file" },
           close_review_tab = { lhs = "<C-c>", desc = "close review tab" },
           toggle_viewed = { lhs = "<leader><space>", desc = "toggle viewer viewed state" },
         }
@@ -201,7 +221,7 @@ return {
           return require("octo.utils").get_current_buffer()
         end)
         if ok and buf and buf.node then
-          vim.cmd("Octo review start")
+          require("util.pr_review").begin()
         elseif tries < 60 then
           vim.defer_fn(attempt, 500)
         else
@@ -212,13 +232,12 @@ return {
         end
       end
       attempt()
-    end, { desc = "Start an Octo review once the PR buffer has loaded" })
+    end, { desc = "Start or resume an Octo review once the PR has loaded" })
 
     vim.treesitter.language.register("markdown", "octo")
   end,
   cmd = "Octo",
   keys = {
-    { "<leader>o", "", desc = "+octo" },
     { "<leader>oi", "<cmd>Octo issue list<CR>", desc = "List issues" },
     { "<leader>oI", "<cmd>Octo issue search<CR>", desc = "Search issues" },
     { "<leader>op", "<cmd>Octo pr list<CR>", desc = "List PRs" },
@@ -226,18 +245,29 @@ return {
     { "<leader>or", "<cmd>Octo repo list<CR>", desc = "List repos" },
     { "<leader>oS", "<cmd>Octo search<CR>", desc = "Search" },
     
-    { "<leader>oa", "", desc = "+actions" },
+    -- One menu for reviewing, the same in every review window. Defined here
+    -- so that which-key lists it before octo has loaded.
+    { "<leader>vl", function() require("util.pr_review").pick() end, desc = "List PRs waiting for me" },
+    { "<leader>vv", function() require("util.pr_review").begin() end, desc = "Start or resume review" },
+    { "<leader>vn", function() require("util.pr_review").act("select_next_unviewed_entry") end, desc = "Next unread file" },
+    { "<leader>vp", function() require("util.pr_review").act("select_prev_entry") end, desc = "Previous file" },
+    { "<leader>vx", function() require("util.pr_review").done_with_file() end, desc = "Mark file read, go to next" },
+    { "<leader>vc", function() require("util.pr_review").act("add_review_comment") end, desc = "Comment here", mode = { "n", "x" } },
+    { "<leader>vs", function() require("util.pr_review").act("add_review_suggestion") end, desc = "Suggest a change", mode = { "n", "x" } },
+    { "<leader>vt", function() require("util.pr_review").act("next_thread") end, desc = "Next comment thread" },
+    { "<leader>vS", function() require("util.pr_review").act("submit_review") end, desc = "Submit (approve, comment or request changes)" },
+    { "<leader>vd", function() require("util.pr_review").act("discard_review") end, desc = "Discard my pending review" },
+    { "<leader>vq", function() require("util.pr_review").act("close_review_tab") end, desc = "Close (keeps it pending)" },
+
     { "<leader>oac", "<cmd>Octo actions<CR>", desc = "Run actions" },
     
-    { "<leader>oc", "", desc = "+comment/create" },
     { "<leader>oci", "<cmd>Octo issue create<CR>", desc = "Create issue" },
     { "<leader>ocp", "<cmd>Octo pr create<CR>", desc = "Create PR" },
     
-    { "<leader>ot", "", desc = "+thread" },
     { "<leader>otr", "<cmd>Octo thread resolve<CR>", desc = "Resolve thread" },
     { "<leader>otu", "<cmd>Octo thread unresolve<CR>", desc = "Unresolve thread" },
     
-    { "<leader>og", "", desc = "+gist" },
     { "<leader>ogl", "<cmd>Octo gist list<CR>", desc = "List gists" },
   },
+},
 }

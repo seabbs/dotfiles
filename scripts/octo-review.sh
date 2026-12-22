@@ -70,7 +70,11 @@ if [ -n "${TMUX:-}" ]; then
   for arg in "${cmds[@]}"; do
     quoted="$quoted $(printf '%q' "$arg")"
   done
-  exec tmux new-window -c "$target" -n "$name" "nvim$quoted"
+  tmux new-window -c "$target" -n "$name" "nvim$quoted"
+  # The window opens behind the gh-dash popup, so close the popup to show it.
+  if [ -n "${GHD_CLIENT:-}" ]; then
+    tmux display-popup -C -c "$GHD_CLIENT"
+  fi
 else
   cd "$target"
   exec nvim "${cmds[@]}"
