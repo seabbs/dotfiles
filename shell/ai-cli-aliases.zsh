@@ -1126,6 +1126,23 @@ mtmux() {
   echo "  agent [name] [worktree], agent-to-proj"
 }
 
+# The GitHub dashboard of prefix G, in this terminal. Runs as you: plain
+# "gh dash" uses whichever account gh has active, usually the bot.
+# Usage: ghdash               everything
+#        ghdash .             the repo you are in
+#        ghdash <owner/repo>  one repo, by name (part of it will do if it is
+#                             here; cloned if it is not)
+ghdash() {
+  local dir=$HOME found
+  if [[ "${1:-}" == . ]]; then
+    dir=$PWD
+  elif [[ -n "${1:-}" ]]; then
+    found=$(_find_or_clone "$1") || return 1
+    dir="$CODE_DIR/$found"
+  fi
+  "$CODE_DIR/seabbs/dotfiles/scripts/gh-dash.sh" "$dir"
+}
+
 # Your GitHub notifications with the bots sorted out from the people.
 # Usage: inbox          go through them: open, mark read, clear the bots
 #        inbox list     print them, bots left out
