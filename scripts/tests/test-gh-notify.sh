@@ -126,6 +126,20 @@ else
   bad "GH_NOTIFY_MUTE did not take a second actor"
 fi
 
+# The interactive view's own steps, without fzf: C-d marks what it is given,
+# C-x only the bots, and a row goes only when it was marked.
+ui="$WORK/ui"; mkdir -p "$ui"
+printf 'a\tpr\tr/a\t1\t71\task\nb\tpr\tr/b\t2\t72\tkeep\n' > "$ui/rows"
+printf 'c\t\tr/c\t\t73\tmuted\nd\tpr\tr/d\t4\t74\tmuted\n' >> "$ui/rows"
+run --done-bots "$ui" >/dev/null
+[ "$(cut -f5 "$ui/rows" | paste -sd, -)" = "71,72" ] \
+  && pass "C-x marks only the bots, numbered or not" \
+  || bad "C-x left: $(cat "$ui/rows")"
+run --done "$ui" 72 >/dev/null
+[ "$(cut -f5 "$ui/rows")" = "71" ] \
+  && pass "C-d marks the row it is given" \
+  || bad "C-d left: $(cat "$ui/rows")"
+
 # A bad option is a usage error, not a silent default
 if "$SCRIPT" --wat >/dev/null 2>&1; then
   bad "an unknown option was accepted"

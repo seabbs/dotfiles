@@ -10,6 +10,7 @@
 #   gh-notify.sh --asks    only the questions a muted actor is asking you
 #   gh-notify.sh --muted   only what was dropped, so nothing is lost
 #   gh-notify.sh --read    mark the dropped ones read, never an ask
+#   gh-notify.sh --ui      sort through it: open, mark read, clear the bots
 #   gh-notify.sh --tsv     the same decisions, for another program to read
 #
 # The tsv columns are: ask|keep|muted, actor, reason, repo, number, title,
@@ -31,7 +32,8 @@
 
 set -uo pipefail
 
-MUTE="${GH_NOTIFY_MUTE:-seabbs-bot dependabot[bot] github-actions[bot]}"
+MUTE="${GH_NOTIFY_MUTE:-seabbs-bot dependabot[bot] github-actions[bot]
+codecov[bot] coderabbitai[bot]}"
 OWNER="${GH_NOTIFY_OWNER:-seabbs}"
 ASK_LABEL="${GH_NOTIFY_ASK_LABEL:-needs-seabbs}"
 
@@ -41,6 +43,9 @@ case "${1:-}" in
   --tsv)   mode=tsv ;;
   --muted) mode=muted ;;
   --read)  mode=read ;;
+  --ui)    mode=ui ;;
+  --done)  mode=done ;;  # DIR ID...  used by --ui
+  --done-bots) mode=done-bots ;;  # DIR
   --help|-h)
     # The header block, however long it grows: comment lines after the
     # shebang, stopping at the first line that is not one.
@@ -56,6 +61,63 @@ GH_TOKEN="$(gh auth token --user "$OWNER" 2>/dev/null)"
   exit 1
 }
 export GH_TOKEN
+
+# Mark threads read, 8 at a time. Prints the ids that worked.
+mark_read() {
+  [ $# -gt 0 ] || return 0
+  # shellcheck disable=SC2016
+  printf '%s\n' "$@" | xargs -n1 -P8 sh -c \
+    'gh api -X PATCH "notifications/threads/$0" >/dev/null 2>&1 && echo "$0"'
+}
+
+# The interactive view. DIR holds the rows and, per thread, what was last
+# said, so moving about and the preview need no further calls to GitHub.
+# A row leaves the list only once GitHub has marked it read.
+ui_rows() {
+  GH_NOTIFY_WORK="$1" "$0" --tsv | awk -F'\t' -v OFS='\t' '
+    { k = $1 == "ask" ? "ASK" : $1 == "muted" ? "bot" : "";
+      o = $1 == "ask" ? 0 : $1 == "keep" ? 1 : 2
+      print o, sprintf("%-4s%-16.16s %-17.17s %-34.34s %s", k, $2, $3, $4,
+        $6), $8, $4, $5, $7, $1 }' | sort -s -n -k1,1 | cut -f2- > "$1/rows"
+}
+ui_done() {
+  local dir="$1"; shift
+  mark_read "$@" > "$dir/gone"
+  awk -F'\t' -v f="$dir/gone" '
+    BEGIN { while ((getline k < f) > 0) gone[k] = 1 } !($5 in gone)' \
+    "$dir/rows" > "$dir/rows.new" && mv "$dir/rows.new" "$dir/rows"
+}
+case "$mode" in
+  done) shift; ui_done "$@"; exit 0 ;;
+  done-bots)
+    # shellcheck disable=SC2046
+    ui_done "$2" $(awk -F'\t' '$6 == "muted" { print $5 }' "$2/rows")
+    exit 0 ;;
+  ui)
+    dir="$(mktemp -d "${TMPDIR:-/tmp}/gh-notify-ui.XXXXXX")"
+    trap 'rm -rf "$dir"' EXIT
+    echo "Reading your notifications..." >&2
+    ui_rows "$dir"
+    [ -s "$dir/rows" ] || { echo "inbox empty"; exit 0; }
+    self="$(printf '%q' "$0")"; d="$(printf '%q' "$dir")"
+    sel="$(fzf --multi --no-sort --delimiter='\t' --with-nth=1 \
+      --layout reverse --border --border-label ' inbox ' --prompt '  ' --header \
+'Enter open  Tab select  C-d mark read  C-x mark all bots read  C-o browser' \
+      --preview "cut -f2- $d/{5}" --preview-window 'down,30%,wrap' \
+      --bind "ctrl-d:execute-silent($self --done $d {+5})+clear-selection+reload(cat $d/rows)" \
+      --bind "ctrl-x:execute-silent($self --done-bots $d)+clear-selection+reload(cat $d/rows)" \
+      --bind "ctrl-o:execute-silent(gh browse -R {3} {4})" \
+      < "$dir/rows")"
+    IFS=$'\037' read -r _ type repo number _ \
+      <<< "$(head -1 <<< "$sel" | tr '\t' '\037')"
+    [ -n "$repo" ] || exit 0
+    # A check suite or release has no number to open in nvim.
+    [ -n "$number" ] || { gh browse -R "$repo"; exit 0; }
+    [ "$type" = pr ] && type=review
+    "$(cd "$(dirname "$0")" && pwd)/octo-review.sh" "$repo" "$number" "" \
+      "$type"
+    exit ;;
+esac
 
 # Who caused it, and what they said, in one call. latest_comment_url is
 # the comment that triggered the notification; for a thread with nothing
@@ -90,8 +152,12 @@ labelled_ask() {
 
 # Look every thread up first, 12 at a time: one after another, a few hundred
 # threads take minutes. Each answer lands in a file named by thread id.
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/gh-notify.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+# GH_NOTIFY_WORK keeps those files, for the preview in --ui.
+WORK="${GH_NOTIFY_WORK:-}"
+if [ -z "$WORK" ]; then
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/gh-notify.XXXXXX")"
+  trap 'rm -rf "$WORK"' EXIT
+fi
 look_up() {
   local who body
   IFS=$'\t' read -r who body < <(actor_and_body "$2")
@@ -113,7 +179,7 @@ while IFS=$'\t' read -r id _ _ _ url suburl; do
 done < "$WORK/list"
 wait
 
-kept=0; hidden=0; marked=0; asks=0
+kept=0; hidden=0; marked=0; asks=0; to_read=""
 while IFS=$'\t' read -r id reason repo title url suburl; do
   [ -n "$id" ] || continue
   who=unknown
@@ -136,13 +202,8 @@ while IFS=$'\t' read -r id reason repo title url suburl; do
       tsv) printf 'muted\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
              "$who" "$reason" "$repo" "$number" "$title" "$id" "$itype" ;;
       muted) printf '  %-16s %-34s %s\n' "$reason" "$repo" "$title" ;;
-      read)
-        if gh api -X PATCH "notifications/threads/$id" >/dev/null 2>&1; then
-          marked=$((marked + 1))
-          printf '  read  %-30s %s\n' "$repo" "$title"
-        else
-          printf '  FAILED %-29s %s\n' "$repo" "$title"
-        fi ;;
+      read) to_read="$to_read $id"
+        printf '  %-34s %s\n' "$repo" "$title" ;;
     esac
     continue
   fi
@@ -164,6 +225,12 @@ while IFS=$'\t' read -r id reason repo title url suburl; do
 done < "$WORK/list"
 
 [ "$mode" = tsv ] && exit 0
+if [ "$mode" = read ]; then
+  # shellcheck disable=SC2086
+  marked=$(mark_read $to_read | grep -c .)
+  [ "$marked" -eq "$hidden" ] \
+    || printf '\n%d could not be marked read.\n' $((hidden - marked))
+fi
 
 case "$mode" in
   list)  printf '\n%d shown (%d of them asks), %d muted (%s).\n' \
