@@ -257,159 +257,163 @@ return {
     })
 
     -- R: devtools shortcuts + httpgd plot server
-    vim.api.nvim_create_autocmd("FileType", {
-      pattern = { "r", "rmd", "quarto" },
-      callback = function()
-        local function rmap(lhs, cmd, desc)
-          vim.keymap.set("n", lhs, function()
-            send_text(cmd)
-          end, { buffer = true, desc = desc })
+    local function bind_r_repl_maps()
+      local function rmap(lhs, cmd, desc)
+        vim.keymap.set("n", lhs, function()
+          send_text(cmd)
+        end, { buffer = true, desc = desc })
+      end
+
+      rmap("<leader>Ro",
+        "library(httpgd); hgd(); hgd_browse()",
+        "Start httpgd server")
+      rmap("<leader>Rl", "devtools::load_all()",
+        "devtools::load_all()")
+      rmap("<leader>Rt", "devtools::test()",
+        "devtools::test()")
+      rmap("<leader>RT",
+        "devtools::test_active_file()",
+        "devtools::test_active_file()")
+      rmap("<leader>Rd", "devtools::document()",
+        "devtools::document()")
+      rmap("<leader>Rc", "devtools::check()",
+        "devtools::check()")
+      rmap("<leader>Ri", "devtools::install()",
+        "devtools::install()")
+
+      -- Test the current file. Pass the path explicitly so it
+      -- works in a plain REPL; the no-arg <leader>RT above only
+      -- resolves the active file inside RStudio.
+      vim.keymap.set("n", "<leader>RF", function()
+        send_text(string.format(
+          "devtools::test_active_file(%q)",
+          vim.fn.expand("%:p")
+        ))
+      end, {
+        buffer = true,
+        desc = "Test current file",
+      })
+    end
+
+    -- Julia: Pkg/Revise shortcuts + MuxDisplay plot pane
+    local function bind_julia_repl_maps()
+      local function jmap(lhs, cmd, desc)
+        vim.keymap.set("n", lhs, function()
+          send_text(cmd)
+        end, { buffer = true, desc = desc })
+      end
+
+      jmap("<leader>Rl", "using Revise",
+        "using Revise")
+      jmap("<leader>Rt",
+        "using Pkg; Pkg.test()",
+        "Pkg.test()")
+      jmap("<leader>RA",
+        'using Pkg; Pkg.activate(".")',
+        'Pkg.activate(".")')
+      jmap("<leader>Ri",
+        "using Pkg; Pkg.instantiate()",
+        "Pkg.instantiate()")
+      jmap("<leader>Rs",
+        "using Pkg; Pkg.status()",
+        "Pkg.status()")
+      jmap("<leader>RT",
+        "using TestEnv; TestEnv.activate()",
+        "TestEnv.activate()")
+      jmap("<leader>RE",
+        "using Pkg; Pkg.activate(; temp=true)",
+        "Pkg.activate(temp=true)")
+      jmap("<leader>RD",
+        'using Pkg; Pkg.activate("docs"); '
+          .. 'Pkg.develop(PackageSpec(path="."))',
+        'Pkg.activate("docs")')
+      jmap("<leader>RR",
+        "using Pkg; Pkg.resolve()",
+        "Pkg.resolve()")
+
+      vim.keymap.set("n", "<leader>RF", function()
+        local fname = vim.fn.expand("%:t")
+        send_text(string.format(
+          "using TestItemRunner; @run_package_tests "
+            .. "filter=ti->contains(ti.filename, %q)",
+          fname
+        ))
+      end, {
+        buffer = true,
+        desc = "Run test items in current file",
+      })
+
+      -- Splits nvim pane to create a MuxDisplay plot pane below via chafa
+      -- (Kitty graphics protocol + tmux passthrough).
+      vim.keymap.set("n", "<leader>Ro", function()
+        local nvim_pane = vim.env.TMUX_PANE
+        if not nvim_pane then
+          vim.notify("Not in tmux", vim.log.levels.WARN)
+          return
         end
+        if vim.fn.executable("chafa") == 0 then
+          vim.notify(
+            "chafa not found (brew install chafa)",
+            vim.log.levels.WARN
+          )
+          return
+        end
+        local pane_id = vim.fn.system(
+          "tmux split-window -t "
+            .. nvim_pane
+            .. " -v -d -l 30%"
+            .. " -P -F '#{pane_id}'"
+        ):gsub("%s+", "")
+        send_text(
+          "using MuxDisplay; "
+            .. "MuxDisplay.enable("
+            .. 'target_pane="'
+            .. pane_id
+            .. '", smart_size=false, '
+            .. 'imgcat="chafa -f kitty --passthrough tmux '
+            .. "--size {width}x{height} '{file}'\")"
+        )
+      end, {
+        buffer = true,
+        desc = "Start MuxDisplay plots",
+      })
+    end
 
-        rmap("<leader>Ro",
-          "library(httpgd); hgd(); hgd_browse()",
-          "Start httpgd server")
-        rmap("<leader>Rl", "devtools::load_all()",
-          "devtools::load_all()")
-        rmap("<leader>Rt", "devtools::test()",
-          "devtools::test()")
-        rmap("<leader>RT",
-          "devtools::test_active_file()",
-          "devtools::test_active_file()")
-        rmap("<leader>Rd", "devtools::document()",
-          "devtools::document()")
-        rmap("<leader>Rc", "devtools::check()",
-          "devtools::check()")
-        rmap("<leader>Ri", "devtools::install()",
-          "devtools::install()")
+    local function detect_project_lang()
+      local bufname = vim.api.nvim_buf_get_name(0)
+      local start_dir = bufname ~= ""
+        and vim.fn.fnamemodify(bufname, ":p:h")
+        or vim.fn.getcwd()
+      if vim.fs.find("Project.toml", { upward = true, path = start_dir })[1] then
+        return "julia"
+      end
+      if vim.fs.find("DESCRIPTION", { upward = true, path = start_dir })[1] then
+        return "r"
+      end
+      return nil
+    end
 
-        -- Test the current file. Pass the path explicitly so it
-        -- works in a plain REPL; the no-arg <leader>RT above only
-        -- resolves the active file inside RStudio.
-        vim.keymap.set("n", "<leader>RF", function()
-          send_text(string.format(
-            "devtools::test_active_file(%q)",
-            vim.fn.expand("%:p")
-          ))
-        end, {
-          buffer = true,
-          desc = "Test current file",
-        })
-      end,
+    vim.api.nvim_create_autocmd("FileType", {
+      pattern = { "r", "rmd" },
+      callback = bind_r_repl_maps,
     })
 
-    -- Julia: Pkg/Revise shortcuts
     vim.api.nvim_create_autocmd("FileType", {
       pattern = { "julia" },
-      callback = function()
-        local function jmap(lhs, cmd, desc)
-          vim.keymap.set("n", lhs, function()
-            send_text(cmd)
-          end, { buffer = true, desc = desc })
-        end
-
-        jmap("<leader>Rl", "using Revise",
-          "using Revise")
-        jmap("<leader>Rt",
-          "using Pkg; Pkg.test()",
-          "Pkg.test()")
-        jmap("<leader>RA",
-          'using Pkg; Pkg.activate(".")',
-          'Pkg.activate(".")')
-        jmap("<leader>Ri",
-          "using Pkg; Pkg.instantiate()",
-          "Pkg.instantiate()")
-        jmap("<leader>Rs",
-          "using Pkg; Pkg.status()",
-          "Pkg.status()")
-        jmap("<leader>RT",
-          "using TestEnv; TestEnv.activate()",
-          "TestEnv.activate()")
-        jmap("<leader>RE",
-          "using Pkg; Pkg.activate(; temp=true)",
-          "Pkg.activate(temp=true)")
-        jmap("<leader>RD",
-          'using Pkg; Pkg.activate("docs"); '
-            .. 'Pkg.develop(PackageSpec(path="."))',
-          'Pkg.activate("docs")')
-        jmap("<leader>RR",
-          "using Pkg; Pkg.resolve()",
-          "Pkg.resolve()")
-
-        -- Run only the @testitems in the current file, via the
-        -- warm session (TestItemRunner is auto-loaded in
-        -- startup.jl). Filters on the buffer's basename, so
-        -- invoke it from a test file while iterating; run the
-        -- full Pkg.test() on a fresh session before finishing.
-        vim.keymap.set("n", "<leader>RF", function()
-          local fname = vim.fn.expand("%:t")
-          send_text(string.format(
-            "using TestItemRunner; @run_package_tests "
-              .. "filter=ti->contains(ti.filename, %q)",
-            fname
-          ))
-        end, {
-          buffer = true,
-          desc = "Run test items in current file",
-        })
-      end,
+      callback = bind_julia_repl_maps,
     })
 
-    -- Julia: start MuxDisplay plot pane
-    -- Splits nvim pane to create a plot pane below,
-    -- then tells the REPL to send plots there.
-    -- Requires: MuxDisplay in global Julia env
-    --   julia -e 'using Pkg; Pkg.add("MuxDisplay")'
-    -- and chafa (cli/setup.sh) as the image viewer. MuxDisplay's own
-    -- detection only looks for `wezterm` and iTerm's `imgcat`, neither
-    -- of which exists here, so without an explicit `imgcat` it errors
-    -- with "Could not determine an `imgcat` program" and the pane stays
-    -- blank. chafa speaks the Kitty graphics protocol Ghostty renders,
-    -- and does the tmux passthrough itself.
-    -- `quarto` as well as `julia`: .qmd opens as filetype quarto, so a
-    -- julia-only pattern left <leader>Ro undefined in exactly the
-    -- documents that have julia chunks to plot from.
+    -- Markdown and Quarto docs live in both Julia (README.md, Documenter.jl
+    -- docs/src/*.md, .qmd) and R repos: bind the matching <leader>R* suite.
     vim.api.nvim_create_autocmd("FileType", {
-      pattern = { "julia", "quarto" },
+      pattern = { "markdown", "quarto" },
       callback = function()
-        vim.keymap.set("n", "<leader>Ro", function()
-          local nvim_pane = vim.env.TMUX_PANE
-          if not nvim_pane then
-            vim.notify(
-              "Not in tmux", vim.log.levels.WARN
-            )
-            return
-          end
-          if vim.fn.executable("chafa") == 0 then
-            vim.notify(
-              "chafa not found (brew install chafa)",
-              vim.log.levels.WARN
-            )
-            return
-          end
-          local pane_id = vim.fn.system(
-            "tmux split-window -t "
-              .. nvim_pane
-              .. " -v -d -l 30%"
-              .. " -P -F '#{pane_id}'"
-          ):gsub("%s+", "")
-          -- smart_size=false: it can substitute the literal "auto" for
-          -- {width}, which wezterm/iTerm imgcat accept and chafa does
-          -- not. chafa already fits the image to the box it is given
-          -- while preserving aspect ratio, so nothing is lost.
-          send_text(
-            "using MuxDisplay; "
-              .. "MuxDisplay.enable("
-              .. 'target_pane="'
-              .. pane_id
-              .. '", smart_size=false, '
-              .. 'imgcat="chafa -f kitty --passthrough tmux '
-              .. "--size {width}x{height} '{file}'\")"
-          )
-        end, {
-          buffer = true,
-          desc = "Start MuxDisplay plots",
-        })
+        local lang = detect_project_lang()
+        if lang == "julia" then
+          bind_julia_repl_maps()
+        elseif lang == "r" or vim.bo.filetype == "quarto" then
+          bind_r_repl_maps()
+        end
       end,
     })
 
