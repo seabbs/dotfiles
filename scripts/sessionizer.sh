@@ -19,6 +19,7 @@
 #   [clone] rows appear while scoped home (Ctrl-r): a repo that is on a hub
 #           and not here yet. Enter clones it and opens it locally.
 #   Ctrl-d  kill selected session
+#   Ctrl-/  hide or show the live screen beside the list (remembered)
 #   Enter   switch to / create session
 #           (unmatched query → session at $HOME)
 
@@ -895,8 +896,11 @@ pick_window() {
     --no-sort \
     --border-label " $session " \
     --prompt '  ' \
-    --header 'Enter=select  C-r host  C-d=kill  C-l=linked view  Type=new' \
+    --header 'Enter=select  C-r host  C-d=kill  C-l=linked view  C-/ screen  Type=new' \
     --print-query \
+    --preview "$0 --preview-win '$session' {}" \
+    --preview-window "$(preview_window)" \
+    --bind "ctrl-/:toggle-preview+execute-silent($0 --toggle-preview)" \
     --bind 'tab:down,btab:up' \
     --bind "ctrl-r:transform($0 --cycle-host \"--list-windows $session\")" \
     --bind "ctrl-d:execute-silent($0 --kill-window $session {1} {2})+reload($0 --list-windows $session)" \
@@ -1049,8 +1053,114 @@ pick_window() {
   fi
 }
 
+# ---------------------------------------------------------------------------
+# Preview: what is behind the row under the cursor
+# ---------------------------------------------------------------------------
+
+# Whether the preview shows is remembered between launches (C-/ flips it).
+PREVIEW_OFF="$HOME/.cache/sessionizer-preview-off"
+preview_window() {
+  printf 'right,60%%,wrap,follow,<70(down,60%%,wrap,follow)'
+  [ -f "$PREVIEW_OFF" ] && printf ',hidden'
+  return 0
+}
+
+# Drop blank lines under the last output, which would push it out of view, and
+# shorten rules drawn for a wider window, which would wrap over several lines.
+trim_screen() {
+  awk '{ l[NR] = $0; t = $0; gsub(/\033\[[0-9;]*m/, "", t)
+         if (t ~ /[^ ]/) n = NR
+         gsub(/(─)(─)(─)(─)(─)+/, "────", l[NR]) }
+       END { for (i = 1; i <= n; i++) print l[i] }'
+}
+
+# Windows of a session, then the screen of one of them. Read-only tmux calls
+# sent as text, so a hub needs no particular version of this script.
+# $1=host (empty for here) $2=session $3=window index (optional).
+show_screen() {
+  local target="=$2:${3:-}" cmd out
+  cmd="tmux list-windows -t '=$2' -F '#{?window_active,▸, } #{window_index}:#{window_name}  #{pane_current_command}' &&"
+  cmd="$cmd echo ──────────────────────────── &&"
+  cmd="$cmd tmux capture-pane -ep -t '$target'"
+  if [ -z "$1" ]; then out=$(bash -c "$cmd" 2>/dev/null)
+  else
+    # Rows scrolled past are killed before this, so they cost no ssh.
+    [ -n "${SEEN:-}" ] || sleep 0.3
+    out=$(ssh -o ConnectTimeout=5 -o BatchMode=yes "$1" \
+      "bash -c $(printf '%q' "$cmd")" 2>/dev/null)
+  fi
+  SEEN=1
+  printf '\033[2J\033[H\033[1m%s\033[0m  %s\n' "$2" "${1:-$(local_label)}"
+  if [ -n "$out" ]; then printf '%s\n' "$out" | trim_screen
+  else echo "No screen to show: it has closed, or ${1:-tmux} did not answer."; fi
+}
+
+# Keep a screen up to date until fzf closes it.
+watch_screen() {
+  while show_screen "$@"; do sleep "$([ -n "$1" ] && echo 6 || echo 2)"; done
+}
+
+# Branch, uncommitted files, worktrees and recent commits of a checkout.
+show_repo() {
+  local dir="$1" n
+  printf '\033[1m%s\033[0m\n' "${dir/#$HOME/\~}"
+  git -C "$dir" rev-parse --git-dir >/dev/null 2>&1 || {
+    ls "$dir"; return 0; }
+  git --no-optional-locks -C "$dir" -c color.status=always status -sb \
+    | head -n 12
+  n=$(git -C "$dir" worktree list | wc -l | tr -d ' ')
+  [ "$n" -gt 1 ] && printf '\n\033[2m%s worktrees\033[0m\n' "$((n - 1))"
+  printf '\n'
+  git -C "$dir" log -n 15 --color=always \
+    --format='%C(yellow)%h%Creset %C(dim)%cr%Creset %s'
+}
+
+# $1=row of the first picker.
+preview_row() {
+  local row="$1" session="" rel dir="" hub
+  case "$row" in
+    ""|─*) return 0 ;;
+    "[gh] "*|"[clone] "*)
+      echo "${row#*\] }"; echo; echo "Not on this machine. Enter to open it."
+      return 0 ;;
+    "[active] "*) session="${row#\[active\] }" ;;
+    "[org] "*) session="org-${row#\[org\] }"; dir="$CODE_DIR/${row#\[org\] }" ;;
+    "[dir] "*) session="${row#\[dir\] }"; dir="${EXTRA_ROOTS[$session]:-}" ;;
+    *" :: "*)
+      rel="${row%% :: *}"; dir="$CODE_DIR/$rel/worktrees/${row##* :: }" ;;
+    *) session="$(sanitize_session "${row##*/}")"; dir="$CODE_DIR/$row" ;;
+  esac
+  # A live session shows its screen, the one here before one on a hub.
+  hub="$(hub_scope)"
+  if [ -n "$session" ]; then
+    if [ -z "$hub" ] && tmux has-session -t "=$session" 2>/dev/null; then
+      watch_screen "" "$session"; return 0
+    fi
+    [ "$(host_scope)" = home ] || hub="$(hub_with_session "$session")"
+    [ -n "$hub" ] && { watch_screen "$hub" "$session"; return 0; }
+  fi
+  if [ -n "$dir" ] && [ -d "$dir" ]; then show_repo "$dir"
+  else echo "$row"; echo; echo "Not on this machine. Enter to open it."; fi
+}
+
+# $1=session $2=row of the window picker, "[host] index:name".
+preview_window_row() {
+  local host="${2%%]*}" win="${2#*\] }"
+  [ -n "$2" ] || return 0
+  host="${host#[}"
+  [ "$host" = "$(local_label)" ] && host=""
+  watch_screen "$host" "$1" "${win%%:*}"
+}
+
 # Handle flags for fzf reload
 case "${1:-}" in
+  --preview)         preview_row "$2"; exit 0 ;;
+  --preview-win)     preview_window_row "$2" "$3"; exit 0 ;;
+  --toggle-preview)
+    if [ -f "$PREVIEW_OFF" ]; then rm -f "$PREVIEW_OFF"
+    else touch "$PREVIEW_OFF"; fi
+    exit 0
+    ;;
   --list-all)      list_all; exit 0 ;;
   --list-sessions) list_sessions; exit 0 ;;
   --list-projects)   list_projects; exit 0 ;;
@@ -1115,7 +1225,7 @@ case "${1:-}" in
     # Entry point for `prefix s`: invoked via run-shell so $2 is the correctly
     # expanded launching session. Open the switcher as a popup with it baked in
     # (a popup cannot resolve its own launching session reliably).
-    exec tmux display-popup -E -w 60% -h 60% \
+    exec tmux display-popup -E -w 95% -h 85% \
       "$0 --switch-window '${2}'"
     ;;
   --switch-window)
@@ -1154,13 +1264,16 @@ echo all > "$HOST_STATE"
 refresh_github_if_stale
 PICKER_HEADER='C-a all  C-s sessions  C-r host (home=[clone])  C-p projects'
 PICKER_HEADER="$PICKER_HEADER  C-w worktrees  C-o orgs"
-PICKER_HEADER="$PICKER_HEADER  C-g github(⌥g=all)  C-e extras  C-d kill"
+PICKER_HEADER="$PICKER_HEADER  C-g github(⌥g=all)  C-e extras  C-d kill  C-/ screen"
 result=$(list_all | fzf \
   --no-sort \
   --border-label ' sessions ' \
   --prompt '  ' \
   --header "$PICKER_HEADER" \
   --print-query \
+  --preview "$0 --preview {}" \
+  --preview-window "$(preview_window)" \
+  --bind "ctrl-/:toggle-preview+execute-silent($0 --toggle-preview)" \
   --bind 'tab:down,btab:up' \
   --bind "ctrl-a:change-prompt(  )+reload($0 --list-all)" \
   --bind "ctrl-s:change-prompt(  )+reload($0 --list-sessions)" \

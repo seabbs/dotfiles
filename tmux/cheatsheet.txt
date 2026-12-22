@@ -38,6 +38,7 @@
   Ctrl-Space f     session switcher (fzf popup, home + archie)
                  C-a all  C-s sessions  C-r host  C-p projects
                  C-w worktrees  C-o orgs  C-g github  C-e extras  C-d kill
+                 C-/ hide or show the live screen (remembered)
                  C-o → org-level session (all repos of EpiAware etc.)
                  in an org session, prefix s → "open repo" adds a repo window
                  C-g → your/org repos · ⌥g → search all GitHub; pick one →
