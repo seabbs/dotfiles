@@ -56,6 +56,17 @@ printf 'keep\tdumetro\tsubscribed\tWHO/y\t7\tOnly watching\t888\tpr\n'
 printf 'muted\tseabbs-bot\tmention\tseabbs/other\t9\tpure noise\t333\tpr\n'
 NOTIFY
 chmod +x "$WORK/scripts/gh-notify.sh"
+cat > "$WORK/scripts/gh-people.sh" <<'PEOPLE'
+#!/bin/bash
+echo "people $*" >> "$TR_TEST_CALLS"
+[ "$1" = "--dismiss" ] && exit 0
+now=$(date +%s)
+printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+  @YOU sbfnk seabbs/z 31 "Named you" issue $((now - 7200)) "said:z31" \
+  SAID kaitejohnson seabbs/x 5 "A reply to you" pr $((now - 200000)) "said:x5" \
+  NEW ch-holt seabbs/z 32 "Just opened" issue "$now" "said:z32"
+PEOPLE
+chmod +x "$WORK/scripts/gh-people.sh"
 
 export TR_TEST_CALLS="$WORK/calls.log"
 export PATH="$WORK/bin:$PATH"
@@ -108,6 +119,18 @@ grep -q "^SAID kaitejohnson .*A reply to you" <<< "$disp" \
 grep -q "A bot reply\|Only watching" <<< "$disp" \
   && bad "a bot comment or a watched repo was listed as someone talking" \
   || pass "bot comments and watched repos are not"
+
+[ "$(grep -c "A reply to you" <<< "$disp")" -eq 1 ] \
+  && pass "a thread in both the inbox and gh-people is listed once" \
+  || bad "a reply was listed twice"
+
+grep -q "^@YOU sbfnk .* 2h Named you" <<< "$disp" \
+  && pass "someone naming you is listed, with how long ago" \
+  || bad "the @YOU row is missing"
+
+grep -q "Just opened" <<< "$disp" \
+  && bad "a new issue nobody asked you about is in prefix y" \
+  || pass "new issues are only in the people list"
 
 grep -q "pure noise" <<< "$disp" \
   && bad "a muted row leaked into the list" \
@@ -165,6 +188,24 @@ if grep -q 'issue comment' "$TR_TEST_CALLS"; then
   bad "an empty ask posted something: $(cat "$TR_TEST_CALLS")"
 else
   pass "an empty ask posts nothing"
+fi
+
+: > "$TR_TEST_CALLS"
+run_triage --dismiss said:z31 >/dev/null
+if grep -q 'people --dismiss said:z31' "$TR_TEST_CALLS" \
+  && ! grep -q PATCH "$TR_TEST_CALLS"; then
+  pass "dismissing a person's row leaves the inbox alone"
+else
+  bad "dismiss went to the wrong place: $(cat "$TR_TEST_CALLS")"
+fi
+
+: > "$TR_TEST_CALLS"
+ppl="$(TMUX='' run_triage --people seabbs/z)"
+if grep -q "Just opened" <<< "$ppl" \
+  && grep -q 'people --repo seabbs/z' "$TR_TEST_CALLS"; then
+  pass "--people asks about one repo and shows new issues"
+else
+  bad "--people is wrong: $ppl"
 fi
 
 echo

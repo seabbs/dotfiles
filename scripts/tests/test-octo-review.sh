@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks where octo-review.sh opens a PR: in the project's own tmux session,
-# started if need be, or in the session you are in when the repo is only a
-# cached clone. tmux and tmuxinator are stubs that record their calls. Usage: test-octo-review.sh
+# started if need be, with the repo cloned first when it is not here. gh, tmux
+# and tmuxinator are stubs that record their calls. Usage: test-octo-review.sh
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -23,14 +23,19 @@ cat > "$WORK/bin/tmuxinator" <<'STUB'
 echo "tmuxinator $*" >> "$CALLS"
 [ -z "${BROKEN:-}" ] && touch "$CALLS.started"
 STUB
-chmod +x "$WORK/bin/tmux" "$WORK/bin/tmuxinator"
-mkdir -p "$WORK/.cache/tuicr-review/EpiAware/Some.jl/.git"
+cat > "$WORK/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+echo "gh $*" >> "$CALLS"
+[ -z "${NOCLONE:-}" ] && mkdir -p "$4/.git"
+STUB
+chmod +x "$WORK"/bin/*
+mkdir -p "$WORK/code/EpiAware"
 
 fails=0
 run() {  # sets $calls; env in front selects the tmux state
   : > "$WORK/calls"; rm -f "$WORK/calls.started"
   env PATH="$WORK/bin:$PATH" CALLS="$WORK/calls" TMUX=x HOME="$WORK" "$@" \
-    bash "$SCRIPT" EpiAware/Some.jl 7 "${DIR-$WORK/Some.jl}" review
+    bash "$SCRIPT" EpiAware/Some.jl 7 "${DIR-$WORK/Some.jl}" "${MODE-review}"
   calls="$(cat "$WORK/calls")"
 }
 has() {
@@ -64,10 +69,17 @@ run LIVE=other BROKEN=1 GHD_CLIENT=/dev/tty9 2>/dev/null
 has "cannot start one: opens where you are" "new-window -c $WORK/Some.jl -n review-7"
 hasnt "cannot start one: does not move you" "switch-client"
 
-DIR="" run LIVE=other GHD_CLIENT=/dev/tty9
-hasnt "cached clone: starts no session" "tmuxinator"
-has "cached clone: opens where you are" "new-window -c $WORK/.cache"
-has "cached clone: closes the popup" "display-popup -C -c /dev/tty9"
+DIR="" run LIVE=other GHD_CLIENT=/dev/tty9 2>/dev/null
+has "not here: cloned into its folder" "gh repo clone EpiAware/Some.jl $WORK/code/EpiAware/Some.jl"
+has "not here: then opens in its own session" "tmuxinator start project Some_jl $WORK/code/EpiAware/Some.jl"
+
+rm -rf "$WORK/code/EpiAware/Some.jl"
+DIR="" run LIVE=other NOCLONE=1 GHD_CLIENT=/dev/tty9 2>/dev/null
+has "clone fails: says so" "display-message could not clone"
+hasnt "clone fails: opens nothing" "new-window"
+
+MODE=issue run LIVE=Some_jl GHD_CLIENT=/dev/tty9
+has "an issue opens as an issue" "-n issue-7 nvim -c Octo\\ issue\\ edit\\ 7"
 
 [ "$fails" -eq 0 ] && echo "all pass"
 exit "$fails"

@@ -6,6 +6,7 @@
   Ctrl-Space G     GitHub dashboard (global)
   Ctrl-Space g     GitHub dashboard (current repo)
                    tabs: people first, then bots, then yours
+                   T inside either: only people talking to you
   Ctrl-Space y     needs you: questions, replies from people, reviews, CI
   Ctrl-Space A     AI agent popup (ephemeral, current dir)
   Ctrl-Space a     agent view: who needs you, live screens (C-s message)
@@ -15,6 +16,12 @@
   Ctrl-Space v     review local work in tuicr (current dir)
   Ctrl-Space V     review PR as seabbs (prompts for owner/repo + PR#)
   Ctrl-Space C-h   this cheatsheet
+
+  STATUS BAR (right)
+  ----------------------------------------------------------------
+  gh 2 said 1 review 5 new   people, not bots, in the last day
+  lshtm 82% ●11 ○8 ✗8        cluster CPUs taken; your jobs: run, wait, failed
+  archie 18%  home 42%       load; amber from 80%, red from 120%
 
   TMUX PANES
   ----------------------------------------------------------------
@@ -146,6 +153,8 @@
   p          open project for selected repo
   a          open agent for selected repo
   D          review PR in nvim (again to resume); then <leader>v for the menu
+  T          people talking to you (this repo only, in prefix g)
+  E          open PR or issue in nvim; a repo not here is cloned first
   C          read PR in tuicr (in the popup; q to come back)
   N          new issue in the selected row's repo
   R          request reviewer on PR

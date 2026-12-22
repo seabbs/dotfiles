@@ -40,6 +40,14 @@ fi
 
 cd "$dir" 2>/dev/null || cd "$HOME"
 
+# Scopes the "talking to you" list (T) to this repo, as the tabs are.
+url=$(git remote get-url origin 2>/dev/null)
+case "$url" in
+  *github.com*)
+    url="${url%.git}"; url="${url#*github.com}"
+    export GHD_REPO="${url#[:/]}" ;;
+esac
+
 GH_TOKEN=$(gh auth token --user seabbs)
 export GH_TOKEN
 exec gh dash
