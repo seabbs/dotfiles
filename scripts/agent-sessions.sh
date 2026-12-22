@@ -45,7 +45,7 @@ remote_cached() {
   # any lock older than 30s so the cache self-heals (cross-platform stat).
   if [ -d "$lock" ]; then
     local lmt
-    lmt=$(stat -f %m "$lock" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || echo 0)
+    lmt=$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || echo 0)
     [ "$(( $(date +%s) - lmt ))" -ge 30 ] && rmdir "$lock" 2>/dev/null
   fi
   if mkdir "$lock" 2>/dev/null; then
@@ -378,21 +378,67 @@ peek() {
     [ -n "$asked" ] && printf '\033[2masked\033[0m  %s\n' "$asked"
     break
   done
-  printf '\033[2m────────────────────────────\033[0m\n'
-  [ -n "$pane" ] || { echo "Not in tmux, so there is no screen to show."; return; }
-  # Blank lines below the last output would push it out of the preview.
-  tmux capture-pane -ep -t "$pane" 2>/dev/null \
-    | awk '{ l[NR] = $0; t = $0; gsub(/\033\[[0-9;]*m/, "", t)
-             if (t ~ /[^ ]/) n = NR
-             # Rules drawn for a wider window would wrap over several lines.
-             gsub(/(─)(─)(─)(─)(─)+/, "────", l[NR]) }
-           END { for (i = 1; i <= n; i++) print l[i] }' \
-    | tail -n "${PEEK_LINES:-60}"
+  [ -n "$pane" ] || { echo; echo "Not in tmux, so there is no screen to show."
+                      return; }
+  # The mark live-preview.pl splits on: header above, screen below.
+  printf '\036\n'
+  tmux capture-pane -ep -t "$pane" 2>/dev/null
 }
 
 # Keep a peek up to date until fzf closes it. One ssh for a remote session.
 watch_peek() {
-  while printf '\033[2J\033[H' && peek "$1"; do sleep 3; done
+  while peek "$1" && printf '\f'; do sleep 2; done
+}
+
+# The conversation of a Claude session, to scroll through. Claude draws full
+# screen, so tmux keeps no history of it. Others give what tmux kept.
+read_session() {
+  local f="$STATUS_DIR/$1.json" log pane
+  for log in "$HOME"/.claude/projects/*/"$1".jsonl; do
+    [ -f "$log" ] || continue
+    tail -c 30000000 "$log" | jq -rR 'fromjson? | select(
+        (.type == "user" or .type == "assistant")
+        and (.isMeta | not) and (.isSidechain | not)
+        and (.isCompactSummary | not))
+      | .type as $who | .message.content
+      | if type == "string" then [{type: "text", text: .}] else . end
+      | .[]
+      | if .type == "text" and $who == "user" then
+          select(.text | test("^\\s*(<|$)") | not)
+          | "\n\u001b[1;34m❯ " + (.text | gsub("\n"; "\n  ")) + "\u001b[0m\n"
+        elif .type == "text" then .text + "\n"
+        elif .type == "tool_use" then
+          "\u001b[2m· " + .name + "  " + ((.input.description
+            // .input.file_path // .input.command // .input.pattern // "")
+            | tostring | gsub("\\s+"; " ") | .[0:140]) + "\u001b[0m"
+        else empty end'
+    return
+  done
+  pane=$(jq -r '.tmux_pane // empty' "$f" 2>/dev/null)
+  [ -n "$pane" ] || { echo "Nothing kept for this session."; return; }
+  tmux capture-pane -ep -S -20000 -t "$pane"
+}
+
+# The agent of a tmux session, or of one of its windows: the one on show,
+# then the one heard from last. $1=session $2=window index (optional).
+find_agent() {
+  local panes all now f pane state updated agent win active shown
+  panes=$(tmux list-panes -s -t "=$1" \
+    -F '#{pane_id} #{window_index} #{window_active}' 2>/dev/null)
+  all=$(list_panes); now=$(date +%s)
+  for f in "$STATUS_DIR"/*.json; do
+    [ -f "$f" ] || continue
+    IFS=$'\037' read -r pane state updated agent < <(
+      jq -r '[.tmux_pane // "", .state, .updated, .agent // "claude"]
+             | map(tostring) | join("\u001f")' "$f")
+    [ -n "$pane" ] || continue
+    read -r win active < <(awk -v p="$pane" '$1 == p { print $2, $3 }' \
+      <<< "$panes") || continue
+    [ -n "${2:-}" ] && [ "$win" != "$2" ] && continue
+    shown=$(real_state "$state" $(( now - updated )) "$pane" "$all" "" "$agent")
+    [ "$shown" = stale ] && continue
+    printf '%s %s %s\n' "$active" "$updated" "$(basename "$f" .json)"
+  done | sort -k1,1nr -k2,2nr | awk 'NR == 1 { print $3 }'
 }
 
 # Type a message into an agent. Refused unless an agent is there to read it:
@@ -449,10 +495,31 @@ ask_and_send() {
   sleep 1
 }
 
+# Word wrap where this less has it.
+pager() {
+  local wrap=""
+  less --help 2>/dev/null | grep -q -- '--wordwrap' && wrap=--wordwrap
+  less -R $wrap +G -PM'q back  / search  g top  G end  %pB\%'
+}
+read_row() { on_host "$(row_host "$1")" --read "$(row_sid "$1")" | pager; }
+
+# The same two for a tmux session, for the project picker.
+# $1=say or read $2=host $3=session $4=window index (optional).
+for_session() {
+  local sid row
+  sid=$(on_host "$2" --find "$3" "${4:-}")
+  if [ -z "$sid" ]; then
+    printf '\n  No agent is running in %s%s.\n' "$3" "${4:+ window $4}"
+    sleep 1.5; return 0
+  fi
+  row=$(printf '[%s]\t%s\t%s' "$2" "$3${4:+:$4}" "$sid")
+  if [ "$1" = say ]; then ask_and_send "$row"; else read_row "$row"; fi
+}
+
 FILTER_STATE="$HOME/.cache/agent-filter"
 picker_rows() { list_hosts "$(cat "$FILTER_STATE" 2>/dev/null || echo live)"; }
 
-KEYS1='Enter open  C-s message  C-y needs you  C-o running  C-a live'
+KEYS1='Enter open  C-s message  C-v read  C-y needs you  C-o running  C-a live'
 KEYS2='C-x stale  C-d purge stale  C-r host  C-t claude/agy  C-/ hide screen'
 # The header: how things stand, then the keys.
 tally() {
@@ -463,15 +530,37 @@ tally() {
   printf '%s\n%s' "$KEYS1" "$KEYS2"
 }
 
+# The picker's timer: new rows and header, or nothing when only ages changed.
+ROWS_SHOWN="$HOME/.cache/agent-rows"
+tick() {
+  local new="$ROWS_SHOWN.$$" old
+  picker_rows > "$new"
+  # A reload redraws the preview, so an age ticking over waits for 30 seconds.
+  old=$(( $(date +%s) - $(stat -c %Y "$ROWS_SHOWN" 2>/dev/null \
+    || stat -f %m "$ROWS_SHOWN" 2>/dev/null || echo 0) ))
+  if [ "$old" -lt 30 ] && [ "$(cut -f1-3,5 "$new")" = \
+    "$(cut -f1-3,5 "$ROWS_SHOWN" 2>/dev/null)" ]; then
+    rm -f "$new"; return
+  fi
+  mv "$new" "$ROWS_SHOWN"
+  printf 'reload-sync(cat %s)+change-header:%s' "$ROWS_SHOWN" "$(tally)"
+}
+
 # Sub-commands
 case "${1:-}" in
   --list)   list_sessions "${2:-}" "${3:-all}"; exit 0 ;;
   --peek)   peek "$2"; exit 0 ;;
   --watch-peek) watch_peek "$2"; exit 0 ;;
   --send)   send_to "$2" "$3"; exit $? ;;
-  --row-peek) on_host "$(row_host "$2")" --watch-peek "$(row_sid "$2")"
+  --row-peek) on_host "$(row_host "$2")" --watch-peek "$(row_sid "$2")" \
+                | "$(dirname "$0")/live-preview.pl" "agent-$(row_sid "$2")"
               exit 0 ;;
   --row-send) ask_and_send "$2"; exit 0 ;;
+  --read)   read_session "$2"; exit 0 ;;
+  --row-read) read_row "$2"; exit 0 ;;
+  --find)   find_agent "$2" "${3:-}"; exit 0 ;;
+  --session) shift; for_session "$@"; exit 0 ;;
+  --tick)   tick; exit 0 ;;
   --rows)   picker_rows; exit 0 ;;
   --filter) echo "$2" > "$FILTER_STATE"; exit 0 ;;
   --tally)  tally; exit 0 ;;
@@ -537,20 +626,24 @@ if [ -z "$(list_hosts)" ]; then
   exit 0
 fi
 
-# load fires after every reload, so the list renews itself every 5 seconds.
-selected=$(picker_rows | fzf \
-  --no-sort --track \
+# The list renews itself every 5 seconds. Tracked by session id, so the cursor
+# stays on an agent when it moves up or down.
+picker_rows > "$ROWS_SHOWN"
+selected=$(fzf < "$ROWS_SHOWN" \
+  --no-sort --track --id-nth=-1 \
   --delimiter=$'\t' \
   --with-nth=1..4 \
   --border-label ' agents ' \
   --prompt ' live  ' \
   --header "$(tally)" \
   --preview "$0 --row-peek {}" \
-  --preview-window 'right,60%,wrap,follow,<70(down,60%,wrap,follow)' \
+  --preview-window 'right,60%,noinfo,<70(down,60%,noinfo)' \
   --bind 'tab:down,btab:up' \
-  --bind "load:transform-header($0 --tally)+reload-sync(sleep 5; $0 --rows)" \
+  --bind "every(5):bg-transform($0 --tick)" \
   --bind 'ctrl-/:toggle-preview' \
   --bind "ctrl-s:execute($0 --row-send {})" \
+  --bind "alt-s:execute($0 --row-send {})" \
+  --bind "ctrl-v:execute($0 --row-read {})" \
   --bind "ctrl-r:transform($0 --cycle-host)" \
   --bind "ctrl-t:transform($0 --cycle-agent)" \
   --bind "ctrl-a:execute-silent($0 --filter live)+change-prompt( live  )+reload($0 --rows)" \

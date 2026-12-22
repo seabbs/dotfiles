@@ -9,7 +9,7 @@
                    T inside either: only people talking to you
   Ctrl-Space y     needs you: questions, replies from people, reviews, CI
   Ctrl-Space A     AI agent popup (ephemeral, current dir)
-  Ctrl-Space a     agent view: who needs you, live screens (C-s message)
+  Ctrl-Space a     agent view: who needs you, live screens (C-s message, C-v read)
   Ctrl-Space T     btop system monitor
   Ctrl-Space t     scratch terminal
   Ctrl-Space C-g   lazygit popup (current dir)
@@ -48,6 +48,8 @@
                  C-a all  C-s sessions  C-r host  C-p projects
                  C-w worktrees  C-o orgs  C-g github  C-e extras  C-d kill
                  C-/ hide or show the live screen (remembered)
+                 ⌥s message the agent shown  C-v read its conversation
+                 (in the window list C-s works too)
                  C-o → org-level session (all repos of EpiAware etc.)
                  in an org session, prefix s → "open repo" adds a repo window
                  C-g → your/org repos · ⌥g → search all GitHub; pick one →

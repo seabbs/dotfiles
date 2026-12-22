@@ -51,6 +51,36 @@ for id in ask shell gone none; do
   bash "$S" --send "$id" "$msg" >/dev/null && r=sent || r=refused
   check "refuses $id" "$r" refused
 done
+# From the project picker: the agent of a session or window.
+rm "$D/ask.json"
+check "finds a session's agent" "$(bash "$S" --find a 0)" work
+check "no agent in that window" "$(rm "$D/shell.json"; bash "$S" --find a 1)" ""
+tmux send-keys -t a:0 -R; tmux clear-history -t a:0
+bash "$S" --session say home a 0 <<< 'hello there' >/dev/null
+sleep 0.3
+check "messages it" \
+  "$(tmux capture-pane -p -t a:0 | grep -c '^hello there')" 2
+rec ask permission "$agent_pane" 9; rec shell waiting "$shell_pane" 5
+# Reading back: what was typed and said, not tool output or hook text.
+mkdir -p "$HOME/.claude/projects/x"
+printf '%s\n' \
+  '{"type":"user","message":{"content":"fix it"}}' \
+  '{"type":"user","message":{"content":"<hook>no</hook>"}}' \
+  '{"type":"assistant","message":{"content":[{"type":"text","text":"on it"},{"type":"tool_use","name":"Bash","input":{"description":"look"}}]}}' \
+  '{"type":"user","message":{"content":[{"type":"tool_result","content":"noise"}]}}' \
+  > "$HOME/.claude/projects/x/talk.jsonl"
+check "reads a conversation" \
+  "$(bash "$S" --read talk | sed $'s/\033\\[[0-9;]*m//g' | xargs)" \
+  "❯ fix it on it · Bash look"
+# The list reloads for a change of state, not for a second passing.
+mkdir -p "$HOME/.cache"; echo live > "$HOME/.cache/agent-filter"
+echo home > "$HOME/.cache/agent-host"
+bash "$S" --tick >/dev/null
+check "no reload when nothing changed" "$(bash "$S" --tick)" ""
+rec work waiting "$agent_pane" 5
+check "reload when a state changes" \
+  "$(bash "$S" --tick | grep -c reload-sync)" 1
+rec work running "$agent_pane" 5
 # A pane back at a shell for over a minute, or now another session's, has no
 # agent in it. Outside tmux, agy is a subagent.
 raw() {  # id json
