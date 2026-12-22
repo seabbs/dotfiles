@@ -22,6 +22,8 @@
 #  10. the comment --ask posts starts a line with the bot's name, which is
 #      the whole of its contract with the bot's scan.
 #  11. an empty ask posts nothing.
+#  12. a comment from a person is listed, one from a bot or in a repo you
+#      only watch is not.
 #
 # Usage: test-triage.sh [path-to-scripts-dir]
 set -uo pipefail
@@ -48,6 +50,9 @@ printf 'keep\t%s\tci_activity\t%s\t77\t%s\t222\tpr\n' \
   "github-actions[bot]" "EpiAware/Foo.jl" "AD workflow failed"
 printf 'keep\t%s\tci_activity\t%s\t\t%s\t555\t\n' \
   "github-actions[bot]" "EpiAware/Bar.jl" "A check suite, no PR"
+printf 'keep\tkaitejohnson\tcomment\tseabbs/x\t5\tA reply to you\t666\tpr\n'
+printf 'keep\tcodecov[bot]\tcomment\tseabbs/x\t6\tA bot reply\t777\tpr\n'
+printf 'keep\tdumetro\tsubscribed\tWHO/y\t7\tOnly watching\t888\tpr\n'
 printf 'muted\tseabbs-bot\tmention\tseabbs/other\t9\tpure noise\t333\tpr\n'
 NOTIFY
 chmod +x "$WORK/scripts/gh-notify.sh"
@@ -95,6 +100,14 @@ fi
 grep -q "^CI   github-action" <<< "$disp" \
   && pass "a ci_activity notification becomes a CI row" \
   || bad "the CI notification did not become a row"
+
+grep -q "^SAID kaitejohnson .*A reply to you" <<< "$disp" \
+  && pass "a person's comment is listed" \
+  || bad "a person's comment is missing"
+
+grep -q "A bot reply\|Only watching" <<< "$disp" \
+  && bad "a bot comment or a watched repo was listed as someone talking" \
+  || pass "bot comments and watched repos are not"
 
 grep -q "pure noise" <<< "$disp" \
   && bad "a muted row leaked into the list" \

@@ -20,7 +20,7 @@
 # Unlike tuicr, this opens a tmux window rather than taking over the gh-dash
 # popup: an editor session should outlive the popup it was launched from, and
 # quitting nvim should not drop you back into the dash mid-edit. The window
-# goes in the project's own session if it has one.
+# goes in the project's own session.
 set -euo pipefail
 
 REPO="${1:-}"
@@ -39,7 +39,9 @@ REPO_PATH="${REPO_PATH/#\~/$HOME}"
 
 if [ -n "$REPO_PATH" ] && [ -d "$REPO_PATH/.git" ]; then
   target="$REPO_PATH"
+  local_checkout=true
 else
+  local_checkout=false
   target="$CACHE_DIR/$REPO"
   if [ ! -d "$target/.git" ]; then
     echo "No local checkout for $REPO; cloning to $target..."
@@ -72,8 +74,13 @@ if [ -n "${TMUX:-}" ]; then
     quoted="$quoted $(printf '%q' "$arg")"
   done
   # The project's own session, named as prsesh and the sessionizer name it
-  # (tmux turns '.' into '_'). Without one, the session you are in.
+  # (tmux turns '.' into '_'), started if need be. A repo that is only a
+  # cached clone is not a project here, so it opens in the session you are in.
   session=$(printf '%s' "${REPO##*/}" | sed 's/[^a-zA-Z0-9_-]/_/g')
+  if $local_checkout && ! tmux has-session -t "=$session" 2>/dev/null; then
+    tmuxinator start project "$session" "$target" --no-attach >/dev/null \
+      || echo "Could not start a session for $REPO, opening here." >&2
+  fi
   if tmux has-session -t "=$session" 2>/dev/null; then
     open=$(tmux list-windows -t "=$session" \
       -F '#{window_index} #{window_name}' \

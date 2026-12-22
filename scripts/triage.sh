@@ -97,7 +97,24 @@ list_rows() {
     [ -n "$number" ] && seen="$seen $repo#$number"
   done <<< "$notify"
 
-  # 2. Your review was actually requested, which the inbox buries among
+  # 2. A person said something: on your threads, the bot's, or one you are
+  #    in. No search finds these unless they typed your name.
+  while IFS=$'\037' read -r kind who reason repo number title thread \
+    itype; do
+    [ "$kind" = "keep" ] && [ -n "$number" ] || continue
+    case "$who" in
+      "$OWNER"|unknown|*-bot|*"[bot]") continue ;;
+    esac
+    # A review request is listed below, and "subscribed" is a repo you only
+    # watch: people talking, but not to you.
+    case "$reason" in review_requested|subscribed) continue ;; esac
+    case " $seen " in *" $repo#$number "*) continue ;; esac
+    row "$(line_for SAID "$who" "$repo" "$title")" \
+      "$itype" "$repo" "$number" "$thread"
+    seen="$seen $repo#$number"
+  done <<< "$notify"
+
+  # 3. Your review was actually requested, which the inbox buries among
   #    everything else tagged review_requested by a bot.
   while IFS=$'\t' read -r repo number title type author; do
     [ -n "$repo" ] || continue
@@ -112,7 +129,7 @@ list_rows() {
       "$type" "$repo" "$number" ""
   done < <(search "is:open is:pr review-requested:@me")
 
-  # 3. CI shouted. Taken from the notification feed rather than asked for
+  # 4. CI shouted. Taken from the notification feed rather than asked for
   #    per PR: the answer is already in the inbox, and a check call per
   #    open PR would cost more than everything else here put together.
   while IFS=$'\037' read -r kind who reason repo number title thread \
@@ -129,7 +146,7 @@ list_rows() {
       "$itype" "$repo" "$number" "$thread"
   done <<< "$notify"
 
-  # 4. Yours and the bot's, open and not otherwise listed. Not work, but
+  # 5. Yours and the bot's, open and not otherwise listed. Not work, but
   #    the thing you forget: a PR of your own sitting unmerged. Repeated
   #    author: qualifiers are OR-ed by the search API, so one call covers
   #    both. Checked against it: 12 and 82 came back as 94.

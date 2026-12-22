@@ -31,7 +31,7 @@
 
 set -uo pipefail
 
-MUTE="${GH_NOTIFY_MUTE:-seabbs-bot}"
+MUTE="${GH_NOTIFY_MUTE:-seabbs-bot dependabot[bot] github-actions[bot]}"
 OWNER="${GH_NOTIFY_OWNER:-seabbs}"
 ASK_LABEL="${GH_NOTIFY_ASK_LABEL:-needs-seabbs}"
 
@@ -88,17 +88,38 @@ labelled_ask() {
     2>/dev/null | grep -q true
 }
 
+# Look every thread up first, 12 at a time: one after another, a few hundred
+# threads take minutes. Each answer lands in a file named by thread id.
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/gh-notify.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+look_up() {
+  local who body
+  IFS=$'\t' read -r who body < <(actor_and_body "$2")
+  printf '%s\t%s\n' "$who" "$body" > "$WORK/$1"
+  if muted_actor "$who"; then
+    if asks_owner "$body" || labelled_ask "$3"; then : > "$WORK/$1.ask"; fi
+  fi
+}
+gh api "notifications?per_page=100" --paginate \
+  --jq '.[] | [.id, .reason, .repository.full_name,
+               (.subject.title[0:46]),
+               (.subject.latest_comment_url // .subject.url // ""),
+               (.subject.url // "")] | @tsv' > "$WORK/list" 2>/dev/null
+n=0
+while IFS=$'\t' read -r id _ _ _ url suburl; do
+  [ -n "$id" ] || continue
+  look_up "$id" "$url" "$suburl" </dev/null &
+  n=$((n + 1)); [ $((n % 12)) -eq 0 ] && wait
+done < "$WORK/list"
+wait
+
 kept=0; hidden=0; marked=0; asks=0
 while IFS=$'\t' read -r id reason repo title url suburl; do
   [ -n "$id" ] || continue
-  IFS=$'\t' read -r who body < <(actor_and_body "$url")
-
+  who=unknown
+  IFS=$'\t' read -r who _ < "$WORK/$id"
   is_ask=false
-  if muted_actor "$who"; then
-    if asks_owner "${body:-}" || labelled_ask "$suburl"; then
-      is_ask=true
-    fi
-  fi
+  [ -e "$WORK/$id.ask" ] && is_ask=true
 
   # The thread's number and which kind of thing it is, from the subject
   # URL. Matched on the path, not on the trailing digits: a check suite
@@ -140,11 +161,7 @@ while IFS=$'\t' read -r id reason repo title url suburl; do
            "$($is_ask && echo ask || echo keep)" \
            "$who" "$reason" "$repo" "$number" "$title" "$id" "$itype" ;;
   esac
-done < <(gh api "notifications?per_page=100" --paginate \
-  --jq '.[] | [.id, .reason, .repository.full_name,
-               (.subject.title[0:46]),
-               (.subject.latest_comment_url // .subject.url // ""),
-               (.subject.url // "")] | @tsv' 2>/dev/null)
+done < "$WORK/list"
 
 [ "$mode" = tsv ] && exit 0
 
