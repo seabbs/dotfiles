@@ -5,6 +5,8 @@
   ----------------------------------------------------------------
   Ctrl-Space G     GitHub dashboard (global)
   Ctrl-Space g     GitHub dashboard (current repo)
+                   tabs: people first, then bots, then yours
+  Ctrl-Space y     needs you: questions, replies from people, reviews, CI
   Ctrl-Space A     AI agent popup (ephemeral, current dir)
   Ctrl-Space a     agent view: who needs you, live screens (C-s message)
   Ctrl-Space T     btop system monitor

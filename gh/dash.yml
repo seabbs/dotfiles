@@ -10,7 +10,7 @@ prSections:
     - title: Tagged
       filters: is:open archived:false mentions:@me -author:@me -author:seabbs-bot -author:app/dependabot -author:app/github-actions -author:app/renovate sort:updated
     - title: Involved
-      filters: is:open archived:false involves:@me -author:@me -author:seabbs-bot -author:app/dependabot -author:app/github-actions -author:app/renovate -author:sbfnk-bot sort:updated
+      filters: is:open archived:false involves:@me -mentions:@me -author:@me -author:seabbs-bot -author:app/dependabot -author:app/github-actions -author:app/renovate -author:sbfnk-bot sort:updated
     # Where the worker is stuck and waiting on you. It labels the thread
     # when it asks, so this stays empty unless it needs an answer.
     - title: Bot Asking
@@ -24,20 +24,21 @@ prSections:
       filters: is:open archived:false review-requested:@me author:app/dependabot author:app/github-actions author:app/renovate
     - title: All
       filters: is:open
+# The same order as the PRs: people, then bots, then your own.
 issuesSections:
-    - title: My Issues
-      filters: is:open author:@me
-    - title: Assigned
-      filters: is:open assignee:@me
     - title: Tagged
       filters: is:open archived:false mentions:@me -author:@me -author:seabbs-bot sort:updated
+    - title: Assigned
+      filters: is:open archived:false assignee:@me sort:updated
     - title: Involved
-      filters: is:open archived:false involves:@me -author:@me -author:seabbs-bot -author:sbfnk-bot sort:updated
+      filters: is:open archived:false involves:@me -mentions:@me -assignee:@me -author:@me -author:seabbs-bot -author:sbfnk-bot sort:updated
     - title: Bot Asking
       filters: is:open involves:@me label:needs-seabbs sort:updated
-    # Issues the worker opened and tagged you in, which the two above leave out.
+    # Issues the worker opened and tagged you in, which the ones above leave out.
     - title: Bot Issues
       filters: is:open archived:false involves:@me author:seabbs-bot sort:updated
+    - title: My Issues
+      filters: is:open archived:false author:@me sort:updated
     - title: All
       filters: is:open
 notificationsSections:
