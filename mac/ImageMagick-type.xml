@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Homebrew ImageMagick ships an empty /opt/homebrew/etc/ImageMagick-7/type.xml,
+  which makes MSVG fail with RenderFreetype "unable to read font ''" on any SVG
+  containing <text> (breaking 3rd/image.nvim in Neovim). Map standard families
+  to macOS system fonts.
+-->
+<typemap>
+  <type name="Helvetica" fullname="Helvetica" family="Helvetica" style="Normal" stretch="Normal" weight="400" glyphs="/System/Library/Fonts/Helvetica.ttc"/>
+  <type name="sans-serif" fullname="Helvetica" family="sans-serif" style="Normal" stretch="Normal" weight="400" glyphs="/System/Library/Fonts/Helvetica.ttc"/>
+  <type name="Arial" fullname="Arial" family="Arial" style="Normal" stretch="Normal" weight="400" glyphs="/System/Library/Fonts/Supplemental/Arial.ttf"/>
+  <type name="Verdana" fullname="Verdana" family="Verdana" style="Normal" stretch="Normal" weight="400" glyphs="/System/Library/Fonts/Supplemental/Verdana.ttf"/>
+  <type name="Times" fullname="Times" family="Times" style="Normal" stretch="Normal" weight="400" glyphs="/System/Library/Fonts/Times.ttc"/>
+  <type name="serif" fullname="Times" family="serif" style="Normal" stretch="Normal" weight="400" glyphs="/System/Library/Fonts/Times.ttc"/>
+  <type name="Courier" fullname="Courier" family="Courier" style="Normal" stretch="Normal" weight="400" glyphs="/System/Library/Fonts/Courier.ttc"/>
+  <type name="Menlo" fullname="Menlo" family="Menlo" style="Normal" stretch="Normal" weight="400" glyphs="/System/Library/Fonts/Menlo.ttc"/>
+  <type name="monospace" fullname="Menlo" family="monospace" style="Normal" stretch="Normal" weight="400" glyphs="/System/Library/Fonts/Menlo.ttc"/>
+</typemap>
