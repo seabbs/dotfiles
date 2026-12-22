@@ -67,6 +67,7 @@ This is the default for "show me the change".
 
 **octo.nvim** for the review itself.
 `scripts/octo-review.sh owner/repo N <path> review` opens the PR in a new tmux window and starts a review once the buffer has loaded.
+The window goes in the project's own tmux session if it has one, otherwise in the session you are in.
 gh-dash binds it to `E` for editing metadata and `D` for review mode.
 Starting a review creates a pending review on GitHub immediately, visible only to you until you submit or discard it.
 Opening the same PR again resumes it.

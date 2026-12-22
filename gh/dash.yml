@@ -1,34 +1,27 @@
-# Reviews lead, split by who opened them. Asked for as one list, the few from
-# people are lost: bots open most of what requests a review here.
+# People first, bots after. The first three PR sections leave out seabbs-bot
+# and the dependency bots, which have their own sections further right.
+#
+# Keep each filter on one line: the gh:prs task reads this file line by line.
 prSections:
     - title: Review
-      filters: >-
-        is:open draft:false archived:false review-requested:@me
-        -author:seabbs-bot -author:app/dependabot -author:app/github-actions
-        -author:app/renovate
-    - title: Review Bot
-      filters: >-
-        is:open draft:false archived:false review-requested:@me
-        author:seabbs-bot
-    - title: My & Bot PRs
-      filters: is:open author:@me author:seabbs-bot
-      sort: updated
+      filters: is:open draft:false archived:false review-requested:@me -author:seabbs-bot -author:app/dependabot -author:app/github-actions -author:app/renovate
     # Tagged by a person. review-requested only catches a formal request,
-    # so an @ in a comment asking you to look never showed up here. The
-    # bot is excluded: its PRs tag you by habit, and they have their own
-    # section above.
+    # so an @ in a comment asking you to look never showed up here.
     - title: Tagged
-      filters: is:open mentions:@me -author:@me -author:seabbs-bot sort:updated
+      filters: is:open archived:false mentions:@me -author:@me -author:seabbs-bot -author:app/dependabot -author:app/github-actions -author:app/renovate sort:updated
+    - title: Involved
+      filters: is:open archived:false involves:@me -author:@me -author:seabbs-bot -author:app/dependabot -author:app/github-actions -author:app/renovate -author:sbfnk-bot sort:updated
     # Where the worker is stuck and waiting on you. It labels the thread
     # when it asks, so this stays empty unless it needs an answer.
     - title: Bot Asking
       filters: is:open involves:@me label:needs-seabbs sort:updated
+    - title: Review Bot
+      filters: is:open draft:false archived:false review-requested:@me author:seabbs-bot
+    - title: My & Bot PRs
+      filters: is:open author:@me author:seabbs-bot
+      sort: updated
     - title: Bumps
-      filters: >-
-        is:open archived:false review-requested:@me
-        author:app/dependabot author:app/github-actions author:app/renovate
-    - title: Involved
-      filters: is:open involves:@me -author:@me
+      filters: is:open archived:false review-requested:@me author:app/dependabot author:app/github-actions author:app/renovate
     - title: All
       filters: is:open
 issuesSections:
@@ -36,15 +29,15 @@ issuesSections:
       filters: is:open author:@me
     - title: Assigned
       filters: is:open assignee:@me
-    # No bot exclusion here, unlike the PR section: there is no "My & Bot
-    # issues" list, so an issue the worker opens and tags you in would
-    # otherwise appear nowhere.
     - title: Tagged
-      filters: is:open mentions:@me -author:@me sort:updated
+      filters: is:open archived:false mentions:@me -author:@me -author:seabbs-bot sort:updated
+    - title: Involved
+      filters: is:open archived:false involves:@me -author:@me -author:seabbs-bot -author:sbfnk-bot sort:updated
     - title: Bot Asking
       filters: is:open involves:@me label:needs-seabbs sort:updated
-    - title: Involved
-      filters: is:open involves:@me -author:@me
+    # Issues the worker opened and tagged you in, which the two above leave out.
+    - title: Bot Issues
+      filters: is:open archived:false involves:@me author:seabbs-bot sort:updated
     - title: All
       filters: is:open
 notificationsSections:

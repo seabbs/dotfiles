@@ -17,9 +17,10 @@
 # fall back to a cached clone. The cache is shared with tuicr-review.sh so a
 # repo is only ever cloned once.
 #
-# Unlike tuicr, this opens a new tmux window rather than taking over the
-# gh-dash popup: an editor session should outlive the popup it was launched
-# from, and quitting nvim should not drop you back into the dash mid-edit.
+# Unlike tuicr, this opens a tmux window rather than taking over the gh-dash
+# popup: an editor session should outlive the popup it was launched from, and
+# quitting nvim should not drop you back into the dash mid-edit. The window
+# goes in the project's own session if it has one.
 set -euo pipefail
 
 REPO="${1:-}"
@@ -70,7 +71,23 @@ if [ -n "${TMUX:-}" ]; then
   for arg in "${cmds[@]}"; do
     quoted="$quoted $(printf '%q' "$arg")"
   done
-  tmux new-window -c "$target" -n "$name" "nvim$quoted"
+  # The project's own session, named as prsesh and the sessionizer name it
+  # (tmux turns '.' into '_'). Without one, the session you are in.
+  session=$(printf '%s' "${REPO##*/}" | sed 's/[^a-zA-Z0-9_-]/_/g')
+  if tmux has-session -t "=$session" 2>/dev/null; then
+    open=$(tmux list-windows -t "=$session" \
+      -F '#{window_index} #{window_name}' \
+      | awk -v n="$name" '$2 == n && !i { i = $1 } END { print i }')
+    if [ -n "$open" ]; then
+      tmux select-window -t "=$session:$open"
+    else
+      tmux new-window -t "=$session:" -c "$target" -n "$name" "nvim$quoted"
+    fi
+    # GHD_CLIENT is the client behind the gh-dash popup.
+    tmux switch-client ${GHD_CLIENT:+-c "$GHD_CLIENT"} -t "=$session"
+  else
+    tmux new-window -c "$target" -n "$name" "nvim$quoted"
+  fi
   # The window opens behind the gh-dash popup, so close the popup to show it.
   if [ -n "${GHD_CLIENT:-}" ]; then
     tmux display-popup -C -c "$GHD_CLIENT"
