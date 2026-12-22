@@ -63,10 +63,10 @@ repo:
     prsRefetchIntervalSeconds: 60
 defaults:
     preview:
-        # Keep closed: in v4.24.1 opening it can crash gh-dash. It
-        # waits for the terminal to say its background colour, and panics if
-        # it draws first. Enter reads the whole thing without the preview.
-        open: false
+        # Needs v4.28.0: v4.24.1 crashes when it draws a preview before the
+        # terminal has said its background colour. If gh dash panics on
+        # opening, run: gh extension upgrade dash
+        open: true
         # Shares of the screen. gh-dash puts it on the right when that leaves
         # the list 80 columns, else underneath. P swaps the two.
         width: 0.55
