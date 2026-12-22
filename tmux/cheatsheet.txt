@@ -142,7 +142,8 @@
   /          edit section filter
   p          open project for selected repo
   a          open agent for selected repo
-  C          code review PR in tuicr (in the popup; q to come back)
+  D          review PR in nvim (again to resume); then <leader>v for the menu
+  C          read PR in tuicr (in the popup; q to come back)
   N          new issue in the selected row's repo
   R          request reviewer on PR
   O          checkout PR branch

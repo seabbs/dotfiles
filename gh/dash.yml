@@ -1,9 +1,18 @@
+# Reviews lead, split by who opened them. Asked for as one list, the few from
+# people are lost: bots open most of what requests a review here.
 prSections:
+    - title: Review
+      filters: >-
+        is:open draft:false archived:false review-requested:@me
+        -author:seabbs-bot -author:app/dependabot -author:app/github-actions
+        -author:app/renovate
+    - title: Review Bot
+      filters: >-
+        is:open draft:false archived:false review-requested:@me
+        author:seabbs-bot
     - title: My & Bot PRs
       filters: is:open author:@me author:seabbs-bot
       sort: updated
-    - title: Needs My Review
-      filters: is:open review-requested:@me
     # Tagged by a person. review-requested only catches a formal request,
     # so an @ in a comment asking you to look never showed up here. The
     # bot is excluded: its PRs tag you by habit, and they have their own
@@ -14,6 +23,10 @@ prSections:
     # when it asks, so this stays empty unless it needs an answer.
     - title: Bot Asking
       filters: is:open involves:@me label:needs-seabbs sort:updated
+    - title: Bumps
+      filters: >-
+        is:open archived:false review-requested:@me
+        author:app/dependabot author:app/github-actions author:app/renovate
     - title: Involved
       filters: is:open involves:@me -author:@me
     - title: All
@@ -137,7 +150,8 @@ keybindings:
             {{.RepoName}} {{.PrNumber}} "{{.RepoPath}}"
         # Straight into octo's review mode: changed files, the diff, and
         # inline comments. Starting a review opens a PENDING review on
-        # GitHub, visible only to you until you submit or discard it.
+        # GitHub, visible only to you until you submit or discard it. D again
+        # on the same PR resumes it. In nvim, <leader>v is the review menu.
         - key: D
           name: review PR (octo)
           command: >
