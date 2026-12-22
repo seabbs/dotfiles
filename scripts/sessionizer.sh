@@ -92,7 +92,7 @@ remote_cached() {
   # any lock older than 30s so the cache self-heals (cross-platform stat).
   if [ -d "$lock" ]; then
     local lmt
-    lmt=$(stat -f %m "$lock" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || echo 0)
+    lmt=$(stat -c %Y "$lock" 2>/dev/null || stat -f %m "$lock" 2>/dev/null || echo 0)
     [ "$(( $(date +%s) - lmt ))" -ge 30 ] && rmdir "$lock" 2>/dev/null
   fi
   if mkdir "$lock" 2>/dev/null; then
@@ -992,12 +992,15 @@ pick_window() {
     --no-sort \
     --border-label " $session " \
     --prompt '  ' \
-    --header 'Enter=select  C-r host  C-d=kill  C-l=linked view  C-/ screen  Type=new' \
+    --header 'agent shown: C-s message  C-v read back  C-/ hide
+Enter select  C-r host  C-d kill  C-l linked view  Type new' \
     --print-query \
     --preview "$0 --preview-win '$session' {}" \
     --preview-window "$(preview_window)" \
     --bind "ctrl-/:toggle-preview+execute-silent($0 --toggle-preview)" \
     --bind 'tab:down,btab:up' \
+    --bind "ctrl-s,alt-s:execute($0 --agent-win say '$session' {})" \
+    --bind "ctrl-v:execute($0 --agent-win read '$session' {})" \
     --bind "ctrl-r:transform($0 --cycle-host \"--list-windows $session\")" \
     --bind "ctrl-d:execute-silent($0 --kill-window $session {1} {2})+reload($0 --list-windows $session)" \
     --bind "ctrl-l:execute-silent($0 --link-session $session)+abort" \
@@ -1157,18 +1160,9 @@ pick_window() {
 # Whether the preview shows is remembered between launches (C-/ flips it).
 PREVIEW_OFF="$HOME/.cache/sessionizer-preview-off"
 preview_window() {
-  printf 'right,60%%,wrap,follow,<70(down,60%%,wrap,follow)'
+  printf 'right,60%%,noinfo,<70(down,60%%,noinfo)'
   [ -f "$PREVIEW_OFF" ] && printf ',hidden'
   return 0
-}
-
-# Drop blank lines under the last output, which would push it out of view, and
-# shorten rules drawn for a wider window, which would wrap over several lines.
-trim_screen() {
-  awk '{ l[NR] = $0; t = $0; gsub(/\033\[[0-9;]*m/, "", t)
-         if (t ~ /[^ ]/) n = NR
-         gsub(/(─)(─)(─)(─)(─)+/, "────", l[NR]) }
-       END { for (i = 1; i <= n; i++) print l[i] }'
 }
 
 # Windows of a session, then the screen of one of them. Read-only tmux calls
@@ -1177,7 +1171,7 @@ trim_screen() {
 show_screen() {
   local target="=$2:${3:-}" cmd out
   cmd="tmux list-windows -t '=$2' -F '#{?window_active,▸, } #{window_index}:#{window_name}  #{pane_current_command}' &&"
-  cmd="$cmd echo ──────────────────────────── &&"
+  cmd="$cmd printf '\\036\\n' &&"
   cmd="$cmd tmux capture-pane -ep -t '$target'"
   if [ -z "$1" ]; then out=$(bash -c "$cmd" 2>/dev/null)
   else
@@ -1187,14 +1181,16 @@ show_screen() {
       "bash -c $(printf '%q' "$cmd")" 2>/dev/null)
   fi
   SEEN=1
-  printf '\033[2J\033[H\033[1m%s\033[0m  %s\n' "$2" "${1:-$(local_label)}"
-  if [ -n "$out" ]; then printf '%s\n' "$out" | trim_screen
+  printf '\033[1m%s\033[0m  %s\n' "$2" "${1:-$(local_label)}"
+  if [ -n "$out" ]; then printf '%s\n' "$out"
   else echo "No screen to show: it has closed, or ${1:-tmux} did not answer."; fi
+  printf '\f'
 }
 
 # Keep a screen up to date until fzf closes it.
 watch_screen() {
-  while show_screen "$@"; do sleep "$([ -n "$1" ] && echo 6 || echo 2)"; done
+  while show_screen "$@"; do sleep "$([ -n "$1" ] && echo 4 || echo 2)"; done \
+    | "$(dirname "$0")/live-preview.pl" "screen-${1:-home}-$2-${3:-}"
 }
 
 # Branch, uncommitted files, worktrees and recent commits of a checkout.
@@ -1212,33 +1208,59 @@ show_repo() {
     --format='%C(yellow)%h%Creset %C(dim)%cr%Creset %s'
 }
 
-# $1=row of the first picker.
-preview_row() {
-  local row="$1" session="" rel dir="" hub
+# What a row of the first picker is, as ROW_SESSION, ROW_DIR and ROW_HOST
+# (empty for here). The session is only named if it is running somewhere.
+locate_row() {
+  local row="$1" rel hub
+  ROW_SESSION=""; ROW_DIR=""; ROW_HOST=""
   case "$row" in
-    ""|─*) return 0 ;;
-    "[gh] "*|"[clone] "*)
-      echo "${row#*\] }"; echo; echo "Not on this machine. Enter to open it."
-      return 0 ;;
+    ""|─*|"[gh] "*|"[clone] "*) return 0 ;;
     # [active], or [active:C,A] naming the agents in it.
-    "[active"*"] "*) session="${row#*] }" ;;
-    "[org] "*) session="org-${row#\[org\] }"; dir="$CODE_DIR/${row#\[org\] }" ;;
-    "[dir] "*) session="${row#\[dir\] }"; dir="${EXTRA_ROOTS[$session]:-}" ;;
+    "[active"*"] "*) ROW_SESSION="${row#*] }" ;;
+    "[org] "*) ROW_SESSION="org-${row#\[org\] }"
+               ROW_DIR="$CODE_DIR/${row#\[org\] }" ;;
+    "[dir] "*) ROW_SESSION="${row#\[dir\] }"
+               ROW_DIR="${EXTRA_ROOTS[$ROW_SESSION]:-}" ;;
     *" :: "*)
-      rel="${row%% :: *}"; dir="$CODE_DIR/$rel/worktrees/${row##* :: }" ;;
-    *) session="$(sanitize_session "${row##*/}")"; dir="$CODE_DIR/$row" ;;
+      rel="${row%% :: *}"; ROW_DIR="$CODE_DIR/$rel/worktrees/${row##* :: }" ;;
+    *) ROW_SESSION="$(sanitize_session "${row##*/}")"; ROW_DIR="$CODE_DIR/$row" ;;
   esac
-  # A live session shows its screen, the one here before one on a hub.
+  [ -n "$ROW_SESSION" ] || return 0
+  # The session here comes before one on a hub.
   hub="$(hub_scope)"
-  if [ -n "$session" ]; then
-    if [ -z "$hub" ] && tmux has-session -t "=$session" 2>/dev/null; then
-      watch_screen "" "$session"; return 0
-    fi
-    [ "$(host_scope)" = home ] || hub="$(hub_with_session "$session")"
-    [ -n "$hub" ] && { watch_screen "$hub" "$session"; return 0; }
+  [ -z "$hub" ] && tmux has-session -t "=$ROW_SESSION" 2>/dev/null && return 0
+  [ "$(host_scope)" = home ] || hub="$(hub_with_session "$ROW_SESSION")"
+  if [ -n "$hub" ]; then ROW_HOST="$hub"; else ROW_SESSION=""; fi
+}
+
+# $1=row of the first picker. A live session shows its screen.
+preview_row() {
+  case "$1" in ""|─*) return 0 ;; esac
+  locate_row "$1"
+  if [ -n "$ROW_SESSION" ]; then watch_screen "$ROW_HOST" "$ROW_SESSION"
+  elif [ -n "$ROW_DIR" ] && [ -d "$ROW_DIR" ]; then show_repo "$ROW_DIR"
+  else echo "${1#\[*\] }"; echo; echo "Not on this machine. Enter to open it."; fi
+}
+
+# Message the agent on show, or read back through its conversation.
+# $1=say or read $2=row of the first picker.
+agent_of_row() {
+  locate_row "$2"
+  if [ -z "$ROW_SESSION" ]; then
+    printf '\n  No session is open there, so there is no agent.\n'; sleep 1.5
+  else
+    "$(dirname "$0")/agent-sessions.sh" --session "$1" "${ROW_HOST:-home}" \
+      "$ROW_SESSION"
   fi
-  if [ -n "$dir" ] && [ -d "$dir" ]; then show_repo "$dir"
-  else echo "$row"; echo; echo "Not on this machine. Enter to open it."; fi
+}
+
+# $1=say or read $2=session $3=row of the window picker.
+agent_of_window() {
+  local host="${3%%]*}" win="${3#*\] }"
+  [ -n "$3" ] || return 0
+  host="${host#[}"
+  [ "$host" = "$(local_label)" ] && host=home
+  "$(dirname "$0")/agent-sessions.sh" --session "$1" "$host" "$2" "${win%%:*}"
 }
 
 # $1=session $2=row of the window picker, "[host] index:name".
@@ -1253,6 +1275,8 @@ preview_window_row() {
 # Handle flags for fzf reload
 case "${1:-}" in
   --preview)         preview_row "$2"; exit 0 ;;
+  --agent)           agent_of_row "$2" "$3"; exit 0 ;;
+  --agent-win)       agent_of_window "$2" "$3" "$4"; exit 0 ;;
   --preview-win)     preview_window_row "$2" "$3"; exit 0 ;;
   --toggle-preview)
     if [ -f "$PREVIEW_OFF" ]; then rm -f "$PREVIEW_OFF"
@@ -1360,9 +1384,9 @@ echo all > "$HOST_STATE"
 
 # Step 1: pick a session or project
 refresh_github_if_stale
-PICKER_HEADER='C-a all  C-s sessions  C-r host (home=[clone])  C-p projects'
-PICKER_HEADER="$PICKER_HEADER  C-w worktrees  C-o orgs"
-PICKER_HEADER="$PICKER_HEADER  C-g github(⌥g=all)  C-e extras  C-d kill  C-/ screen"
+PICKER_HEADER='agent shown: ⌥s message  C-v read back  C-/ hide
+C-a all  C-s sessions  C-p projects  C-w worktrees  C-o orgs
+C-r host (home=[clone])  C-g github (⌥g=all)  C-e extras  C-d kill'
 result=$(list_all | fzf \
   --no-sort \
   --border-label ' sessions ' \
@@ -1373,6 +1397,8 @@ result=$(list_all | fzf \
   --preview-window "$(preview_window)" \
   --bind "ctrl-/:toggle-preview+execute-silent($0 --toggle-preview)" \
   --bind 'tab:down,btab:up' \
+  --bind "alt-s:execute($0 --agent say {})" \
+  --bind "ctrl-v:execute($0 --agent read {})" \
   --bind "ctrl-a:change-prompt(  )+reload($0 --list-all)" \
   --bind "ctrl-s:change-prompt(  )+reload($0 --list-sessions)" \
   --bind "ctrl-r:transform($0 --cycle-host)" \
