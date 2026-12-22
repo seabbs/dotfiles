@@ -5,6 +5,7 @@ their behaviour changes by editing this repo, not by editing a routine
 through a web form where nobody can see what changed.
 
     environment/setup.sh       the image: Julia, R, gh, the registry
+    environment/personal.sh    Sam's CLAUDE.md and skills, for his own sessions
     prompts/bot-worker.md      what the worker agent is told to do
     routines/bot-worker.json   the worker routine, as a template
     prompts/bot-reviewer.md    what the reviewer driver is told to do
@@ -32,6 +33,21 @@ it. So a change here reaches the next run with no routine edit.
 Nothing here needs the `claude/` submodule. A cloud session clones this
 repo and may not init submodules, so the agent depends only on `cloud/`
 and `scripts/`.
+
+## Sam's own cloud sessions
+
+A cloud session reads nothing from `~/.claude` on Sam's machines.
+Paste this as the setup script of the environment Sam works in:
+
+    #!/bin/bash
+    raw=https://raw.githubusercontent.com/seabbs/dotfiles/main/cloud
+    curl -fsSL $raw/environment/setup.sh | bash || true
+    curl -fsSL $raw/environment/personal.sh | bash || true
+
+It fetches both scripts from here, so later changes need no edit in the
+web form. Results are cached for about two days. Keep `personal.sh` out of
+the environment the worker and reviewer run in, because it would add to
+their instructions.
 
 ## The account
 
