@@ -9,6 +9,11 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="${1:-$(cd "$HERE/../.." && pwd)}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/nvim-md-repl.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
+# This checkout's config, not the one ~/.config/nvim links to: nvim finds
+# modules on its runtime path before package.path.
+mkdir -p "$WORK/config"
+ln -s "$ROOT/nvim" "$WORK/config/nvim"
+export XDG_CONFIG_HOME="$WORK/config"
 
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 

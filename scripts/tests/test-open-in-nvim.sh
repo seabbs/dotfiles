@@ -6,7 +6,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT="${1:-$(dirname "$HERE")}/open-in-nvim.sh"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/oin.XXXXXX")"
+# Physical path: macOS's TMPDIR ends in a slash, which nvim tidies away.
+WORK="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/oin.XXXXXX")" && pwd -L)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/bin" "$WORK/proj"
 touch "$WORK/proj/a.md" "$WORK/proj/b.R"

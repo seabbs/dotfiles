@@ -51,6 +51,19 @@ for id in ask shell gone none; do
   bash "$S" --send "$id" "$msg" >/dev/null && r=sent || r=refused
   check "refuses $id" "$r" refused
 done
+# A pane back at a shell for over a minute, or now another session's, has no
+# agent in it. Outside tmux, agy is a subagent.
+raw() {  # id json
+  printf '{"state":"waiting","cwd":"/tmp","project":"p",%s}' "$2" >"$D/$1.json"
+}
+raw quit "\"tmux_pane\":\"$shell_pane\",\"updated\":$((now - 300))"
+raw moved "\"tmux_pane\":\"$agent_pane\",\"tmux_session\":\"old\",\"updated\":$now"
+raw sub "\"agent\":\"agy\",\"tmux_pane\":\"\",\"updated\":$now"
+raw agy "\"agent\":\"agy\",\"tmux_pane\":\"$agent_pane\",\"updated\":$now"
+check "quit, moved and subagent are stale" \
+  "$(ids stale | tr ' ' '\n' | sort | xargs)" "dead gone moved quit sub"
+check "one agent only" "$(bash "$S" --list live agy | awk -F'\t' '{print $NF}')" agy
+rm -f "$D"/{quit,moved,sub,agy}.json
 bash "$S" --purge >/dev/null
 check "purge removes only stale" "$(ids "")" "ask shell turn work nopane "
 [ "$fails" -eq 0 ] && echo "all passed"
