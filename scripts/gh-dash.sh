@@ -58,24 +58,13 @@ esac
 GH_TOKEN=$(gh auth token --user seabbs)
 export GH_TOKEN
 
-# For one repo, open on All: Review is often empty there, and what is going on
-# is the question. gh-dash always opens on the first section, so give it the
-# same config with All moved to the front.
+# gh-dash adds the repo to each tab by itself, but GitHub reads a repo next to
+# orgs as "any of these". So for one repo, take the orgs off From Others.
 cfg="${GH_DASH_CONFIG:-$HOME/.config/gh-dash/config.yml}"
 if [ -n "${GHD_REPO:-}" ] && [ -r "$cfg" ]; then
   one="${XDG_CACHE_HOME:-$HOME/.cache}/gh-dash-repo.yml"
-  if awk '
-      function flush(  i) {
-        printf "%s", first
-        for (i = 1; i <= n; i++) printf "%s", block[i]
-        split("", block); first = ""; n = 0; all = 0
-      }
-      /^[a-zA-Z]/ { flush(); sec = /^(prSections|issuesSections):/ }
-      sec && /^ *- title:/ { all = ($3 == "All"); if (!all) n++ }
-      sec && all { first = first $0 "\n"; next }
-      sec && n { block[n] = block[n] $0 "\n"; next }
-      { print }
-      END { flush() }' "$cfg" > "$one.$$" && mv "$one.$$" "$one"; then
+  if sed -E '/^ *filters:/s/ (user|org):[^ ]+//g' "$cfg" > "$one.$$" \
+    && mv "$one.$$" "$one"; then
     exec gh dash --config "$one"
   fi
 fi

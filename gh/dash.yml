@@ -1,8 +1,14 @@
-# People first, bots after. The first three PR sections leave out seabbs-bot
+# People first, bots after. The first four PR sections leave out seabbs-bot
 # and the dependency bots, which have their own sections further right.
+#
+# From Others is what other people opened in your orgs, whether or not you
+# are involved. gh-dash.sh takes the orgs off for one repo (prefix g), as
+# GitHub reads "repo or any of these orgs".
 #
 # Keep each filter on one line: the gh:prs task reads this file line by line.
 prSections:
+    - title: From Others
+      filters: is:open archived:false -author:@me -author:seabbs-bot -author:sbfnk-bot -author:app/dependabot -author:app/github-actions -author:app/renovate -author:app/epiforecasts-workflows user:seabbs org:epinowcast org:epiforecasts org:EpiAware org:nfidd sort:updated
     - title: Review
       filters: is:open draft:false archived:false review-requested:@me -author:seabbs-bot -author:app/dependabot -author:app/github-actions -author:app/renovate
     # Tagged by a person. review-requested only catches a formal request,
@@ -26,6 +32,8 @@ prSections:
       filters: is:open
 # The same order as the PRs: people, then bots, then your own.
 issuesSections:
+    - title: From Others
+      filters: is:open archived:false -author:@me -author:seabbs-bot -author:sbfnk-bot -author:app/dependabot -author:app/github-actions -author:app/renovate -author:app/epiforecasts-workflows user:seabbs org:epinowcast org:epiforecasts org:EpiAware org:nfidd sort:updated
     - title: Tagged
       filters: is:open archived:false mentions:@me -author:@me -author:seabbs-bot sort:updated
     - title: Assigned
