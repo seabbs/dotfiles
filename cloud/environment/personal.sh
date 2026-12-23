@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# personal.sh — give a cloud session Sam's CLAUDE.md, skills and agents.
+# personal.sh — give a cloud session Sam's CLAUDE.md, skills and agents,
+# and the EpiAware skills.
 #
 # A cloud session reads nothing from ~/.claude on Sam's machines. This puts
 # the public copies in the container's own ~/.claude. Run it from the setup
@@ -18,6 +19,7 @@ set -uo pipefail
 
 RAW="${PERSONAL_RAW:-https://raw.githubusercontent.com/seabbs/claude/main}"
 SKILLS="${PERSONAL_SKILLS:-https://github.com/seabbs/skills}"
+EPIAWARE="${PERSONAL_EPIAWARE:-https://github.com/EpiAware/skills}"
 DEST="$HOME/.claude"
 
 log() { printf 'personal.sh: %s\n' "$*"; }
@@ -50,9 +52,22 @@ if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$SKILLS" "$tmp/skills"; then
       [ -d "$plugin$kind" ] && cp -R "$plugin$kind/." "$DEST/$kind/"
     done
   done
-  log "$(find "$DEST/skills" -name SKILL.md | wc -l | tr -d ' ') skills"
 else
   log "could not clone the skills. Add the seabbs/skills marketplace at"
   log "https://claude.ai/customize/plugins instead."
 fi
+
+# Sam's own skill wins when both have one of the same name.
+if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$EPIAWARE" "$tmp/epiaware" \
+  && [ -d "$tmp/epiaware/skills" ]
+then
+  for skill in "$tmp"/epiaware/skills/*/; do
+    name="$(basename "$skill")"
+    [ -e "$DEST/skills/$name" ] || cp -R "$tmp/epiaware/skills/$name" \
+      "$DEST/skills/"
+  done
+else
+  log "could not get the EpiAware skills"
+fi
+log "$(find "$DEST/skills" -name SKILL.md | wc -l | tr -d ' ') skills"
 exit 0
