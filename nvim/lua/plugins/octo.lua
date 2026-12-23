@@ -175,7 +175,9 @@ return {
           approve_review = { lhs = "<C-a>", desc = "approve review" },
           -- Not <C-m>: terminals send the same byte for it and Enter, so
           -- Enter in the review summary posted the review.
-          comment_review = { lhs = "<C-s>", desc = "comment review" },
+          -- In insert mode too: there LazyVim has it save the file, which
+          -- fails in this window with "Cannot write, 'buftype' is set".
+          comment_review = { lhs = "<C-s>", desc = "comment review", mode = { "n", "i" } },
           request_changes = { lhs = "<C-r>", desc = "request changes review" },
           close_review_tab = { lhs = "<C-c>", desc = "close review tab" },
         },
@@ -206,6 +208,8 @@ return {
         }
       }
     })
+
+    require("util.pr_review").keep_windows()
 
     -- Start a review once the PR buffer has actually loaded. Octo fetches
     -- the PR asynchronously, so `Octo review start` issued straight after
