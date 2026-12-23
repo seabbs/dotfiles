@@ -5,7 +5,7 @@ their behaviour changes by editing this repo, not by editing a routine
 through a web form where nobody can see what changed.
 
     environment/setup.sh       the image: Julia, R, gh, the registry
-    environment/personal.sh    Sam's CLAUDE.md and skills, for his own sessions
+    environment/personal.sh    CLAUDE.md and skills, for Sam's own sessions
     prompts/bot-worker.md      what the worker agent is told to do
     routines/bot-worker.json   the worker routine, as a template
     prompts/bot-reviewer.md    what the reviewer driver is told to do

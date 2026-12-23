@@ -19,18 +19,25 @@ echo x > "$WORK/skills/plugins/a/agents/helper.md"
 git -C "$WORK/skills" init -q
 git -C "$WORK/skills" add -A
 git -C "$WORK/skills" -c user.name=t -c user.email=t@t commit -qm x
+mkdir -p "$WORK/epi/skills/rt"; echo x > "$WORK/epi/skills/rt/SKILL.md"
+git -C "$WORK/epi" init -q
+git -C "$WORK/epi" add -A
+git -C "$WORK/epi" -c user.name=t -c user.email=t@t commit -qm x
 run() {  # home skills-url
   HOME="$1" PERSONAL_RAW="file://$WORK/raw" PERSONAL_SKILLS="$2" \
+    PERSONAL_EPIAWARE="file://$WORK/epi" \
     bash "$ROOT/cloud/environment/personal.sh" 2>/dev/null
 }
 mkdir "$WORK/h1" "$WORK/h2" "$WORK/h3"
 run "$WORK/h1" "file://$WORK/skills" >/dev/null
 check "CLAUDE.md" "$(cat "$WORK/h1/.claude/CLAUDE.md")" rules
-check "skills, without pi's" "$(ls "$WORK/h1/.claude/skills" | xargs)" "one two"
+check "both sets of skills, without pi's" \
+  "$(ls "$WORK/h1/.claude/skills" | xargs)" "one rt two"
 check "agents" "$(ls "$WORK/h1/.claude/agents")" helper.md
 out="$(run "$WORK/h2" "file://$WORK/none")"
 check "no skills still exits 0" "$?" 0
 check "and says so" "$(grep -c 'could not clone' <<< "$out")" 1
+check "one set failing leaves the other" "$(ls "$WORK/h2/.claude/skills")" rt
 mkdir "$WORK/h3/.claude"; echo mine > "$WORK/mine"
 ln -s "$WORK/mine" "$WORK/h3/.claude/CLAUDE.md"
 run "$WORK/h3" "file://$WORK/skills" >/dev/null
