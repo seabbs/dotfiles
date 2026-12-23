@@ -519,7 +519,7 @@ for_session() {
 FILTER_STATE="$HOME/.cache/agent-filter"
 picker_rows() { list_hosts "$(cat "$FILTER_STATE" 2>/dev/null || echo live)"; }
 
-KEYS1='Enter open  C-s message  C-v read  C-y needs you  C-o running  C-a live'
+KEYS1='Enter open  C-b message  C-v read  C-y needs you  C-o running  C-a live'
 KEYS2='C-x stale  C-d purge stale  C-r host  C-t claude/agy  C-/ hide screen'
 # The header: how things stand, then the keys.
 tally() {
@@ -641,8 +641,7 @@ selected=$(fzf < "$ROWS_SHOWN" \
   --bind 'tab:down,btab:up' \
   --bind "every(5):bg-transform($0 --tick)" \
   --bind 'ctrl-/:toggle-preview' \
-  --bind "ctrl-s:execute($0 --row-send {})" \
-  --bind "alt-s:execute($0 --row-send {})" \
+  --bind "ctrl-b,ctrl-s:execute($0 --row-send {})" \
   --bind "ctrl-v:execute($0 --row-read {})" \
   --bind "ctrl-r:transform($0 --cycle-host)" \
   --bind "ctrl-t:transform($0 --cycle-agent)" \
