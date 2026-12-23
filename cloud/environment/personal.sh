@@ -57,13 +57,17 @@ else
   log "https://claude.ai/customize/plugins instead."
 fi
 
-# The packages themselves need nothing here: they are in the General
-# registry, which setup.sh clones.
-if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$EPIAWARE" "$tmp/epiaware"
+# Sam's own skill wins when both have one of the same name.
+if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 "$EPIAWARE" "$tmp/epiaware" \
+  && [ -d "$tmp/epiaware/skills" ]
 then
-  cp -R "$tmp/epiaware/skills/." "$DEST/skills/"
+  for skill in "$tmp"/epiaware/skills/*/; do
+    name="$(basename "$skill")"
+    [ -e "$DEST/skills/$name" ] || cp -R "$tmp/epiaware/skills/$name" \
+      "$DEST/skills/"
+  done
 else
-  log "could not clone the EpiAware skills"
+  log "could not get the EpiAware skills"
 fi
 log "$(find "$DEST/skills" -name SKILL.md | wc -l | tr -d ' ') skills"
 exit 0

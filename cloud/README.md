@@ -45,9 +45,10 @@ Paste this as the setup script of the environment Sam works in:
     curl -fsSL $raw/environment/personal.sh | bash || true
 
 It fetches both scripts from here, so later changes need no edit in the
-web form. Results are cached for about two days. Keep `personal.sh` out of
-the environment the worker and reviewer run in, because it would add to
-their instructions.
+web form. It brings the EpiAware skills too. The packages come from the
+General registry, which `setup.sh` clones. Results are cached for about
+two days. Keep `personal.sh` out of the environment the worker and
+reviewer run in, because it would add to their instructions.
 
 ## The account
 
