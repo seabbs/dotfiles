@@ -17,4 +17,4 @@ esac
 # is currently viewing a nested hub session.
 client=$("$TMUX" list-clients -F '#{client_activity} #{client_name}' 2>/dev/null \
   | sort -rn | head -1 | cut -d' ' -f2)
-[ -n "$client" ] && "$TMUX" display-popup -c "$client" -w 60% -h 60% -E "$script"
+[ -n "$client" ] && "$TMUX" display-popup -c "$client" -w 98% -h 96% -E "$script"
