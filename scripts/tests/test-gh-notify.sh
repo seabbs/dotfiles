@@ -16,6 +16,10 @@
 #   6. --asks and --muted account for everything between them.
 #   7. muting is per actor, and sparing a question applies to a muted
 #      person just as it does to a muted bot.
+#   8. a settled thread is looked up once, and again when it moves. An ask, a
+#      thread that has only just moved and a failed lookup are not settled.
+#   9. a refresh of the interactive view cannot bring back a row marked read,
+#      and GitHub being out of reach is an error, not an empty inbox.
 #
 # Usage: test-gh-notify.sh [path-to-scripts-dir]
 #   defaults to the scripts/ directory this file lives under.
@@ -30,6 +34,7 @@ mkdir -p "$WORK/bin"
 cp "$HERE/stub-gh-notify" "$WORK/bin/gh"
 chmod +x "$WORK/bin/gh"
 export GN_TEST_CALLS="$WORK/calls.log"
+export GH_NOTIFY_CACHE="$WORK/cache"
 export PATH="$WORK/bin:$PATH"
 
 SCRIPT="$SRC_SCRIPTS/gh-notify.sh"
@@ -132,13 +137,62 @@ ui="$WORK/ui"; mkdir -p "$ui"
 printf 'a\tpr\tr/a\t1\t71\task\nb\tpr\tr/b\t2\t72\tkeep\n' > "$ui/rows"
 printf 'c\t\tr/c\t\t73\tmuted\nd\tpr\tr/d\t4\t74\tmuted\n' >> "$ui/rows"
 run --done-bots "$ui" >/dev/null
-[ "$(cut -f5 "$ui/rows" | paste -sd, -)" = "71,72" ] \
+[ "$("$SCRIPT" --show "$ui" | cut -f5 | paste -sd, -)" = "71,72" ] \
   && pass "C-x marks only the bots, numbered or not" \
   || bad "C-x left: $(cat "$ui/rows")"
 run --done "$ui" 72 >/dev/null
-[ "$(cut -f5 "$ui/rows")" = "71" ] \
+[ "$("$SCRIPT" --show "$ui" | cut -f5)" = "71" ] \
   && pass "C-d marks the row it is given" \
   || bad "C-d left: $(cat "$ui/rows")"
+
+# A refresh that read GitHub before the row was marked still lists it.
+echo 1 > "$ui/gone"
+act="$(run --refresh "$ui")"
+shown="$("$SCRIPT" --show "$ui" | cut -f5 | sort | paste -sd, -)"
+if [ "$shown" = "2,3,4,5" ] && has "$act" "--refreshed"; then
+  pass "a refresh renews the rows and leaves out what was marked read"
+else
+  bad "after a refresh: $shown / $act"
+fi
+act="$(GN_TEST_DOWN=1 run --refresh "$ui")"
+if has "$act" "old list" && [ -s "$ui/rows" ]; then
+  pass "a refresh without GitHub keeps the old list and says so"
+else
+  bad "a failed refresh gave: $act"
+fi
+if GN_TEST_DOWN=1 "$SCRIPT" >/dev/null 2>&1; then
+  bad "GitHub out of reach passed for an empty inbox"
+else
+  pass "GitHub out of reach is an error"
+fi
+
+if has "$(FZF_SELECT_COUNT=0 run --refreshed "$ui")" "reload(" \
+  && hasnt "$(FZF_SELECT_COUNT=2 run --refreshed "$ui")" "reload("; then
+  pass "a refresh leaves ticked rows ticked"
+else
+  bad "a refresh would untick rows, or never shows"
+fi
+
+# The cache
+looked() { grep -cE "comments/$1( |\$)" "$GN_TEST_CALLS"; }
+rm -rf "$GH_NOTIFY_CACHE"
+first="$(run)"; again="$(run)"
+if [ "$(looked 11)$(looked 13)" = 00 ] && [ "$first" = "$again" ]; then
+  pass "a settled thread is looked up once, and reads the same"
+else
+  bad "a settled thread was looked up again"
+fi
+[ "$(looked 12)$(looked 14)" = 11 ] \
+  && pass "an ask is looked up every time" || bad "an ask was cached"
+GN_TEST_AT=2026-01-02T00:00:00Z run >/dev/null
+[ "$(looked 11)" = 1 ] \
+  && pass "a thread that moved is looked up again" \
+  || bad "a thread that moved was read from the cache"
+now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+GN_TEST_AT="$now" run >/dev/null; GN_TEST_AT="$now" run >/dev/null
+[ "$(looked 11)" = 1 ] \
+  && pass "a thread that only just moved is not settled yet" \
+  || bad "a thread that only just moved was cached"
 
 # A bad option is a usage error, not a silent default
 if "$SCRIPT" --wat >/dev/null 2>&1; then
