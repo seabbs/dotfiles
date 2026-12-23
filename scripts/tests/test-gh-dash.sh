@@ -27,12 +27,15 @@ first() {  # FILE SECTIONS: the first tab, title and filters
 }
 check "all repos: the config as it is" "$(run "$WORK/plain")" "dash"
 check "one repo: its own config" "$(run "$WORK/repo")" "dash --config $one"
+has() { grep -qF -- "$2" <<< "$1" && echo yes || echo no; }
 for s in prSections issuesSections; do
   all="$(first "$ROOT/gh/dash.yml" "$s")"; here="$(first "$one" "$s")"
-  case "$all" in "- title: From Others"*-author:@me*-author:seabbs-bot*org:*) r=y ;; *) r="$all" ;; esac
-  check "$s open on other people's, across the orgs" "$r" y
-  case "$here" in *org:*|*user:*) r="$here" ;; "- title: From Others"*-author:seabbs-bot*) r=y ;; *) r="$here" ;; esac
-  check "$s for one repo leave the orgs out" "$r" y
+  check "$s open on From Others" "$(has "$all" "title: From Others")" yes
+  check "$s: not your own" "$(has "$all" "-author:@me")" yes
+  check "$s: not the bot's" "$(has "$all" "-author:seabbs-bot")" yes
+  check "$s: across the orgs" "$(has "$all" " org:epinowcast")" yes
+  check "$s: one repo is the same without the orgs" "$here" \
+    "$(sed -E 's/ (user|org):[^ ]+//g' <<< "$all")"
 done
 check "only that filter differs" \
   "$(diff "$ROOT/gh/dash.yml" "$one" | grep -c '^>')" 2

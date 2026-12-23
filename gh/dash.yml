@@ -1,5 +1,5 @@
-# People first, bots after. The first four PR sections leave out seabbs-bot
-# and the dependency bots, which have their own sections further right.
+# People first, bots after. The people sections leave out seabbs-bot and the
+# dependency bots, which have their own sections further right.
 #
 # From Others is what other people opened in your orgs, whether or not you
 # are involved. gh-dash.sh takes the orgs off for one repo (prefix g), as

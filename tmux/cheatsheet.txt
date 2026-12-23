@@ -10,10 +10,10 @@
   Ctrl-Space y     needs you: questions, replies from people, reviews, CI
   Ctrl-Space A     AI agent popup (ephemeral, current dir)
   Ctrl-Space a     agent view: who needs you, live screens (C-s message, C-v read)
-  Ctrl-Space S     HPC: queue, usage, jobs (task -g hpc:ui)
   Ctrl-Space T     btop system monitor
   Ctrl-Space t     scratch terminal
   Ctrl-Space C-g   lazygit popup (current dir)
+  Ctrl-Space S     HPC: queue, usage, jobs (task -g hpc:ui)
   Ctrl-Space v     review local work in tuicr (current dir)
   Ctrl-Space V     review PR as seabbs (prompts for owner/repo + PR#)
   Ctrl-Space C-h   this cheatsheet
