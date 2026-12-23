@@ -101,6 +101,7 @@ return {
           remove_label = { lhs = "<space>ld", desc = "remove label" },
           goto_issue = { lhs = "<space>gi", desc = "navigate to a local repo issue" },
           add_comment = { lhs = "<space>ca", desc = "add comment" },
+          add_reply = { lhs = "<space>cr", desc = "add reply" },
           delete_comment = { lhs = "<space>cd", desc = "delete comment" },
           next_comment = { lhs = "}c", desc = "go to next comment" },
           prev_comment = { lhs = "{c", desc = "go to previous comment" },
@@ -137,6 +138,7 @@ return {
           remove_label = { lhs = "<space>ld", desc = "remove label" },
           goto_issue = { lhs = "<space>gi", desc = "navigate to a local repo issue" },
           add_comment = { lhs = "<space>ca", desc = "add comment" },
+          add_reply = { lhs = "<space>cr", desc = "add reply" },
           delete_comment = { lhs = "<space>cd", desc = "delete comment" },
           next_comment = { lhs = "}c", desc = "go to next comment" },
           prev_comment = { lhs = "{c", desc = "go to previous comment" },
@@ -153,6 +155,7 @@ return {
           goto_issue = { lhs = "<space>gi", desc = "navigate to a local repo issue" },
           add_comment = { lhs = "<space>ca", desc = "add comment" },
           add_suggestion = { lhs = "<space>sa", desc = "add suggestion" },
+          add_reply = { lhs = "<space>cr", desc = "add reply" },
           delete_comment = { lhs = "<space>cd", desc = "delete comment" },
           next_comment = { lhs = "}c", desc = "go to next comment" },
           prev_comment = { lhs = "{c", desc = "go to previous comment" },
@@ -172,7 +175,9 @@ return {
           approve_review = { lhs = "<C-a>", desc = "approve review" },
           -- Not <C-m>: terminals send the same byte for it and Enter, so
           -- Enter in the review summary posted the review.
-          comment_review = { lhs = "<C-s>", desc = "comment review" },
+          -- In insert mode too: there LazyVim has it save the file, which
+          -- fails in this window with "Cannot write, 'buftype' is set".
+          comment_review = { lhs = "<C-s>", desc = "comment review", mode = { "n", "i" } },
           request_changes = { lhs = "<C-r>", desc = "request changes review" },
           close_review_tab = { lhs = "<C-c>", desc = "close review tab" },
         },
@@ -203,6 +208,8 @@ return {
         }
       }
     })
+
+    require("util.pr_review").keep_windows()
 
     -- Start a review once the PR buffer has actually loaded. Octo fetches
     -- the PR asynchronously, so `Octo review start` issued straight after

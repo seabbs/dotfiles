@@ -5,14 +5,15 @@
   ----------------------------------------------------------------
   Ctrl-Space G     GitHub dashboard (global)
   Ctrl-Space g     GitHub dashboard (current repo)
-                   tabs: people first, then bots, then yours
-                   T inside either: only people talking to you
+                   opens on what other people opened, then the rest
+                   T inside either: comments, where a person spoke last
   Ctrl-Space y     needs you: questions, replies from people, reviews, CI
   Ctrl-Space A     AI agent popup (ephemeral, current dir)
-  Ctrl-Space a     agent view: who needs you, live screens (C-s message, C-v read)
+  Ctrl-Space a     agent view: who needs you, live screens (C-b message, C-v read)
   Ctrl-Space T     btop system monitor
   Ctrl-Space t     scratch terminal
   Ctrl-Space C-g   lazygit popup (current dir)
+  Ctrl-Space S     HPC: queue, usage, jobs (task -g hpc:ui)
   Ctrl-Space v     review local work in tuicr (current dir)
   Ctrl-Space V     review PR as seabbs (prompts for owner/repo + PR#)
   Ctrl-Space C-h   this cheatsheet
@@ -48,11 +49,10 @@
                  C-a all  C-s sessions  C-r host  C-p projects
                  C-w worktrees  C-o orgs  C-g github  C-e extras  C-d kill
                  C-/ hide or show the live screen (remembered)
-                 ⌥s message the agent shown  C-v read its conversation
-                 (in the window list C-s works too)
+                 C-b message the agent shown  C-v read its conversation
                  C-o → org-level session (all repos of EpiAware etc.)
                  in an org session, prefix s → "open repo" adds a repo window
-                 C-g → your/org repos · ⌥g → search all GitHub; pick one →
+                 C-g → your/org repos · C-g again → search all GitHub; pick one →
                        "open repo" or "open a PR" → choose home/archie →
                        clone on demand + open (PR sessions work even for
                        repos you don't have locally; fork PRs included)
@@ -177,6 +177,17 @@
   o          open in browser
   d          mark notification done
   ?          full gh-dash help
+
+  ISSUE OR PR OPEN IN NVIM (octo: Enter in inbox, E in gh dash)
+  ----------------------------------------------------------------
+  Space c a  new comment: type it, Esc, then :w posts it (as seabbs)
+  Space c r  reply to the comment you are on, quoting it; :w posts
+  Space c d  delete the comment you are on
+  }c / {c    next / previous comment
+  Space r +  thumbs up (r h heart, r e eyes, r r rocket)
+  Space i c  close it (i o reopens)
+  Ctrl-r     reload          Ctrl-b  open in browser
+             your own title, text and comments: edit in place, then :w
 
   TUICR (code review TUI)
   ----------------------------------------------------------------

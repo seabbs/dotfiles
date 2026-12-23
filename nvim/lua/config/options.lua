@@ -22,6 +22,11 @@ if vim.fn.executable(nvim_venv) == 1 then
   vim.g.python3_host_prog = nvim_venv
 end
 
+-- Wrap long lines, in diffs too. LazyVim turns this off. <leader>uw toggles.
+vim.opt.wrap = true
+vim.opt.breakindent = true
+vim.opt.diffopt:append("followwrap")
+
 -- Auto-reload files changed outside nvim
 vim.opt.autoread = true
 vim.opt.updatetime = 250

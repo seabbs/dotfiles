@@ -759,12 +759,27 @@ list_github() {
   refresh_github_cache
 }
 
-# Search all of GitHub for $1 (⌥g in the picker), as "[gh] owner/repo".
+# Search all of GitHub for $1 (C-g twice in the picker), as "[gh] owner/repo".
 search_github() {
   local q="$1"
   [ -z "$q" ] && return 0
   gh search repos "$q" --limit 40 --json fullName --jq '.[].fullName' 2>/dev/null \
     | sed 's/^/[gh] /'
+}
+
+# C-g in the picker: your repos first, and all of GitHub when pressed again
+# with something typed. fzf passes its prompt, which says which view is up.
+github_key() {
+  case "${FZF_PROMPT:-}" in
+    *github*)
+      if [ -n "$1" ]; then
+        printf 'change-prompt( all github  )+reload(%q --search-github {q})' \
+          "$0"
+      else
+        printf 'change-prompt( github: type a name, then C-g  )'
+      fi ;;
+    *) printf 'change-prompt( github  )+reload(%q --list-github)' "$0" ;;
+  esac
 }
 
 # Clone a GitHub "owner/repo" onto a chosen host (home or a hub) under
@@ -992,14 +1007,14 @@ pick_window() {
     --no-sort \
     --border-label " $session " \
     --prompt '  ' \
-    --header 'agent shown: C-s message  C-v read back  C-/ hide
+    --header 'agent shown: C-b message  C-v read back  C-/ hide
 Enter select  C-r host  C-d kill  C-l linked view  Type new' \
     --print-query \
     --preview "$0 --preview-win '$session' {}" \
     --preview-window "$(preview_window)" \
     --bind "ctrl-/:toggle-preview+execute-silent($0 --toggle-preview)" \
     --bind 'tab:down,btab:up' \
-    --bind "ctrl-s,alt-s:execute($0 --agent-win say '$session' {})" \
+    --bind "ctrl-b,ctrl-s:execute($0 --agent-win say '$session' {})" \
     --bind "ctrl-v:execute($0 --agent-win read '$session' {})" \
     --bind "ctrl-r:transform($0 --cycle-host \"--list-windows $session\")" \
     --bind "ctrl-d:execute-silent($0 --kill-window $session {1} {2})+reload($0 --list-windows $session)" \
@@ -1293,6 +1308,7 @@ case "${1:-}" in
   --list-github)     list_github; exit 0 ;;
   --refresh-github)  refresh_github_if_stale; exit 0 ;;
   --search-github)   search_github "$2"; exit 0 ;;
+  --github-key)      github_key "$2"; exit 0 ;;
   --list-extras)     list_extras; exit 0 ;;
   --drop-hub-gateways)
     # Called from tmux-resurrect's post-restore hook. A reboot makes continuum
@@ -1347,7 +1363,7 @@ case "${1:-}" in
     # Entry point for `prefix s`: invoked via run-shell so $2 is the correctly
     # expanded launching session. Open the switcher as a popup with it baked in
     # (a popup cannot resolve its own launching session reliably).
-    exec tmux display-popup -E -w 95% -h 85% \
+    exec tmux display-popup -E -w 98% -h 96% \
       "$0 --switch-window '${2}'"
     ;;
   --switch-window)
@@ -1384,9 +1400,9 @@ echo all > "$HOST_STATE"
 
 # Step 1: pick a session or project
 refresh_github_if_stale
-PICKER_HEADER='agent shown: ⌥s message  C-v read back  C-/ hide
+PICKER_HEADER='agent shown: C-b message  C-v read back  C-/ hide
 C-a all  C-s sessions  C-p projects  C-w worktrees  C-o orgs
-C-r host (home=[clone])  C-g github (⌥g=all)  C-e extras  C-d kill'
+C-r host (home=[clone])  C-g github (again=all)  C-e extras  C-d kill'
 result=$(list_all | fzf \
   --no-sort \
   --border-label ' sessions ' \
@@ -1397,7 +1413,7 @@ result=$(list_all | fzf \
   --preview-window "$(preview_window)" \
   --bind "ctrl-/:toggle-preview+execute-silent($0 --toggle-preview)" \
   --bind 'tab:down,btab:up' \
-  --bind "alt-s:execute($0 --agent say {})" \
+  --bind "ctrl-b:execute($0 --agent say {})" \
   --bind "ctrl-v:execute($0 --agent read {})" \
   --bind "ctrl-a:change-prompt(  )+reload($0 --list-all)" \
   --bind "ctrl-s:change-prompt(  )+reload($0 --list-sessions)" \
@@ -1405,8 +1421,7 @@ result=$(list_all | fzf \
   --bind "ctrl-p:change-prompt(  )+reload($0 --list-projects)" \
   --bind "ctrl-w:change-prompt(  )+reload($0 --list-worktrees)" \
   --bind "ctrl-o:change-prompt(  )+reload($0 --list-orgs)" \
-  --bind "ctrl-g:change-prompt(  )+reload($0 --list-github)" \
-  --bind "alt-g:change-prompt(  )+reload($0 --search-github {q})" \
+  --bind "ctrl-g:transform($0 --github-key {q})" \
   --bind "ctrl-e:change-prompt(  )+reload($0 --list-extras)" \
   --bind "ctrl-d:execute-silent($0 --kill-session {2..})+reload($0 --list-all)" \
 )
@@ -1422,7 +1437,7 @@ selected=$(echo "$result" | sed -n '2p')
 [[ -z "$selected" && -z "$query" ]] && exit 0
 [[ "$selected" == "────────────" ]] && exit 0
 
-# GitHub repo picked (C-g / ⌥g view): open the repo, or set up a session from
+# GitHub repo picked (C-g view): open the repo, or set up a session from
 # one of its PRs — on a chosen host, cloned on demand.
 if [[ "$selected" == "[gh] "* ]]; then
   open_github_repo "${selected#\[gh\] }"
