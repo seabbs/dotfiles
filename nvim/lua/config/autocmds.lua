@@ -59,7 +59,8 @@ vim.api.nvim_create_autocmd({ "InsertLeave", "TextChanged" }, {
   end,
 })
 
--- Spell checking is opt-in (<leader>us): drop LazyVim's for prose.
+-- Spell checking is opt-in (<leader>us): remove the LazyVim autocmd that
+-- turns it on for prose.
 pcall(vim.api.nvim_del_augroup_by_name, "lazyvim_wrap_spell")
 
 -- Autocorrect in prose, with <M-z> to revert (see util/autocorrect.lua).

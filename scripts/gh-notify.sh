@@ -244,7 +244,7 @@ while IFS=$'\t' read -r id _ _ _ url suburl at; do
   n=$((n + 1)); [ $((n % 24)) -eq 0 ] && wait
 done < "$WORK/list"
 wait
-# Threads not seen for a month are not coming back unchanged.
+# Answers over a month old go. A thread still in the inbox is asked again.
 find "$CACHE" -type f -mtime +30 -delete 2>/dev/null
 
 kept=0; hidden=0; marked=0; asks=0; to_read=""
