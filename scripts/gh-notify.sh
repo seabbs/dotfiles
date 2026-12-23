@@ -220,7 +220,7 @@ look_up() {
   printf '%s\t%s\n' "$who" "$body" > "$WORK/$id"
   rm -f "$THREADS/$id@"*
   # The preview reads this copy, settled or not.
-  if $sure && ! $ask && [[ "$at" < "$settled" ]]; then
+  if $sure && ! $ask && [[ "$at" != - && "$at" < "$settled" ]]; then
     cp "$WORK/$id" "$THREADS/$id@$at"
   else
     cp "$WORK/$id" "$THREADS/$id@again"
