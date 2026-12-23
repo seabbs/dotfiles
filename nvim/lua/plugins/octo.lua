@@ -204,6 +204,8 @@ return {
       }
     })
 
+    require("util.pr_review").keep_windows()
+
     -- Start a review once the PR buffer has actually loaded. Octo fetches
     -- the PR asynchronously, so `Octo review start` issued straight after
     -- `Octo pr edit` runs against an empty buffer and does nothing. Used by
