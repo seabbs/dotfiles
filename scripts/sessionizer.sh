@@ -1363,7 +1363,7 @@ case "${1:-}" in
     # Entry point for `prefix s`: invoked via run-shell so $2 is the correctly
     # expanded launching session. Open the switcher as a popup with it baked in
     # (a popup cannot resolve its own launching session reliably).
-    exec tmux display-popup -E -w 95% -h 85% \
+    exec tmux display-popup -E -w 98% -h 96% \
       "$0 --switch-window '${2}'"
     ;;
   --switch-window)
