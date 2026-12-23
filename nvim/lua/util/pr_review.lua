@@ -28,8 +28,14 @@ end
 --- the window too. octo makes a new one, but each file still holds the old
 --- window's id, and the next comment fails with "Cannot find diff window".
 function M.keep_windows()
-  local Layout = require("octo.reviews.layout").Layout
+  local ok, mod = pcall(require, "octo.reviews.layout")
+  local Layout = ok and mod.Layout or {}
   local ensure = Layout.ensure_layout
+  if not ensure or not Layout.validate_layout then
+    say("octo has changed, so close comments with q, not :q",
+      vim.log.levels.WARN)
+    return
+  end
   function Layout:ensure_layout()
     local whole = self:validate_layout().valid
     ensure(self)
@@ -43,7 +49,7 @@ function M.keep_windows()
     -- The new window starts as a copy of its neighbour: put the diff back.
     vim.api.nvim_win_set_buf(self.left_winid, file.left_bufid)
     vim.api.nvim_win_set_buf(self.right_winid, file.right_bufid)
-    require("octo.reviews.file-entry")._configure_windows(
+    pcall(require("octo.reviews.file-entry")._configure_windows,
       self.left_winid, self.right_winid)
     file:show_diff()
   end
@@ -58,8 +64,8 @@ function M.keep_windows()
       then
         return
       end
-      local buf = vim.api.nvim_win_get_buf(win)
-      if not vim.api.nvim_buf_get_name(buf):find("/review/.-/threads/") then
+      -- A comment, that is: the diffs have the filetype of their file.
+      if vim.bo[vim.api.nvim_win_get_buf(win)].filetype ~= "octo" then
         return
       end
       local other = win == layout.left_winid and layout.right_winid
