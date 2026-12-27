@@ -9,9 +9,28 @@
 #
 # gh-dash.sh DIR skips all that and opens on DIR: what the ghdash shorthand
 # uses, in or out of tmux. A DIR that is not a repo shows everything.
+#
+# gh-dash.sh --repo [OWNER/REPO [issues]] is one repo, cloned or not: what f
+# and F in the dashboard use. Without a name it asks, from the session
+# picker's list. With "issues" it opens on those, not the PRs.
 set -uo pipefail
 
-if [ -n "${1:-}" ]; then
+pick=""
+if [ "${1:-}" = --repo ]; then
+  pick="${2:-}"
+  if [ -z "$pick" ]; then
+    pick=$(sed 's/^\[gh\] //' "$HOME/.cache/sessionizer/github-repos" \
+      2>/dev/null | fzf --layout reverse --border --border-label ' repo ' \
+      --prompt '  ' --print-query --header \
+      'Type part of a name, or a whole owner/repo' | tail -1)
+  fi
+  [ -n "$pick" ] || exit 0
+  if ! [[ "$pick" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
+    echo "not an owner/repo: $pick" >&2
+    exit 2
+  fi
+  dir="$HOME"
+elif [ -n "${1:-}" ]; then
   dir="$1"
 else
   GHD_CLIENT=$(tmux display-message -p '#{client_tty}')
@@ -54,6 +73,7 @@ case "$url" in
     url="${url%.git}"; url="${url#*github.com}"
     export GHD_REPO="${url#[:/]}" ;;
 esac
+[ -z "$pick" ] || export GHD_REPO="$pick"
 
 GH_TOKEN=$(gh auth token --user seabbs)
 export GH_TOKEN
@@ -63,7 +83,11 @@ export GH_TOKEN
 cfg="${GH_DASH_CONFIG:-$HOME/.config/gh-dash/config.yml}"
 if [ -n "${GHD_REPO:-}" ] && [ -r "$cfg" ]; then
   one="${XDG_CACHE_HOME:-$HOME/.cache}/gh-dash-repo.yml"
-  if sed -E '/^ *filters:/s/ (user|org):[^ ]+//g' "$cfg" > "$one.$$" \
+  # A picked repo has no folder for gh-dash to read it from, so name it.
+  if sed -E -e '/^ *filters:/s/ (user|org):[^ ]+//g' \
+    ${pick:+-e "/^ *filters:/{s/\"\"//;s|\$| repo:$pick|;}"} \
+    ${3:+-e "s/^( *view:) prs$/\1 $3/"} \
+    "$cfg" > "$one.$$" \
     && mv "$one.$$" "$one"; then
     exec gh dash --config "$one"
   fi

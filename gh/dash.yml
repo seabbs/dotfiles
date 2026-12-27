@@ -2,7 +2,8 @@
 # dependency bots, which have their own sections further right.
 #
 # From Others is what other people opened in your orgs, whether or not you
-# are involved. gh-dash.sh takes the orgs off for one repo (prefix g), as
+# are involved. It and All name your orgs, or they would search the whole of
+# GitHub. gh-dash.sh takes the orgs off for one repo (prefix g), as
 # GitHub reads "repo or any of these orgs".
 #
 # Keep each filter on one line: the gh:prs task reads this file line by line.
@@ -29,7 +30,7 @@ prSections:
     - title: Bumps
       filters: is:open archived:false review-requested:@me author:app/dependabot author:app/github-actions author:app/renovate
     - title: All
-      filters: is:open
+      filters: is:open archived:false user:seabbs org:epinowcast org:epiforecasts org:EpiAware org:nfidd sort:updated
 # The same order as the PRs: people, then bots, then your own.
 issuesSections:
     - title: From Others
@@ -48,7 +49,7 @@ issuesSections:
     - title: My Issues
       filters: is:open archived:false author:@me sort:updated
     - title: All
-      filters: is:open
+      filters: is:open archived:false user:seabbs org:epinowcast org:epiforecasts org:EpiAware org:nfidd sort:updated
 notificationsSections:
     - title: All
       filters: ""
@@ -120,15 +121,9 @@ defaults:
                 hidden: true
     refetchIntervalMinutes: 30
 keybindings:
-    # Available in every view. gh-dash hands over the terminal, so the
-    # interactive `gh issue create` prompts (title, then body in nvim) run
-    # inside the popup. The repo comes from the selected row, so select
-    # anything in the target repo first.
+    # Every view. These are not told which row you are on, so a key that uses
+    # {{.RepoName}} belongs under both prs and issues instead.
     universal:
-        - key: N
-          name: new issue
-          command: >
-            EDITOR=nvim gh issue create --repo {{.RepoName}}
         # The threads where a person spoke last, on your things, the bot's or
         # ones you are in. No tab can do this: GitHub search knows who took
         # part, not who spoke last. GHD_REPO is set by prefix g, so there it
@@ -137,11 +132,27 @@ keybindings:
           name: talking to you
           command: >
             ~/code/seabbs/dotfiles/scripts/triage.sh --people $GHD_REPO
+        # The same tabs for one repo, whether or not it is cloned here. q
+        # comes back to where you were. f, below, is the selected row's repo.
+        - key: F
+          name: pick a repo
+          command: >
+            ~/code/seabbs/dotfiles/scripts/gh-dash.sh --repo
         - key: I
           name: inbox
           command: >
             ~/code/seabbs/dotfiles/scripts/gh-notify.sh --ui
     prs:
+        - key: f
+          name: only this row's repo
+          command: >
+            ~/code/seabbs/dotfiles/scripts/gh-dash.sh --repo {{.RepoName}}
+        # gh asks for the title, then the body in nvim. To /dev/tty, or it
+        # finds no terminal to ask in.
+        - key: N
+          name: new issue
+          command: >
+            EDITOR=nvim gh issue create --repo {{.RepoName}} >/dev/tty
         # To /dev/tty, as gh-dash does not hand over a terminal on stdout and
         # gh only pages to one.
         - key: enter
@@ -204,6 +215,16 @@ keybindings:
             gh pr edit {{.PrNumber}} --repo {{.RepoName}}
             --add-reviewer "$reviewer"
     issues:
+        - key: f
+          name: only this row's repo
+          command: >
+            ~/code/seabbs/dotfiles/scripts/gh-dash.sh --repo {{.RepoName}} issues
+        # gh asks for the title, then the body in nvim. To /dev/tty, or it
+        # finds no terminal to ask in.
+        - key: N
+          name: new issue
+          command: >
+            EDITOR=nvim gh issue create --repo {{.RepoName}} >/dev/tty
         - key: enter
           name: read in full
           command: >
